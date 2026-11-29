@@ -1,0 +1,49 @@
+# Telegram -> GitHub bridge for big raw videos. The cloud Bot API cannot download files > 20 MB, so this job
+# logs in over MTProto (Telethon) AS THE BOT @bikas_content_bot, downloads one message's document/video from
+# the owner chat at original quality and uploads it as an asset of release `<tag>` (default `inbox`) in the
+# PRIVATE repo sildar010386-cloud/bikas-music. Privacy: the file contains the owner's face, so it is never
+# committed, never uploaded as a workflow artifact and never printed; the log shows only ids, names, sizes.
+# Code comes from the working branch (repository variable PUBLISH_BRANCH, or the default below).
+# Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TG_API_ID, TG_API_HASH, BIKAS_MUSIC_TOKEN.
+name: TG bridge
+on:
+  workflow_dispatch:
+    inputs:
+      message_id:
+        description: "Telegram message id (empty = newest message with a file from the owner)"
+        required: false
+        default: ""
+      tag:
+        description: "Release tag in bikas-music"
+        required: false
+        default: "inbox"
+permissions:
+  contents: read
+concurrency:
+  group: tg-bridge
+  cancel-in-progress: false
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.PUBLISH_BRANCH || 'claude/practical-mendel-vjtsd5' }}
+          sparse-checkout: |
+            tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install telethon==1.36.0 requests==2.32.3
+      - name: Download from Telegram and upload to bikas-music
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          BIKAS_MUSIC_TOKEN: ${{ secrets.BIKAS_MUSIC_TOKEN }}
+          MESSAGE_ID: ${{ inputs.message_id }}
+          TAG: ${{ inputs.tag }}
+        run: python3 tools/telegram/bridge.py
