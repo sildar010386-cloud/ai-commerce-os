@@ -20,6 +20,10 @@ from tools.crm.client import post as crm_post  # noqa: E402
 CFG = json.load(open(os.path.join(ROOT, "content", "funnel", "settings.json")))
 
 
+def is_kazakh(text):
+    return bool(re.search(r"[әғқңөұүһі]", (text or "").lower()))
+
+
 def is_keyword(text):
     words = re.findall(r"[a-zа-яё0-9]+", (text or "").lower())
     return 0 < len(words) <= CFG["max_words"] and any(k in words for k in CFG["keywords"])
@@ -45,7 +49,8 @@ def main(dry):
     wa = f"wa.me/{CFG['whatsapp']}"
     leads = new_leads()
     for i, c in enumerate(leads):
-        text = CFG["replies"][int(c["id"]) % len(CFG["replies"])].format(wa=wa)
+        pool = CFG.get("replies_kk") if is_kazakh(c["text"]) and CFG.get("replies_kk") else CFG["replies"]
+        text = pool[int(c["id"]) % len(pool)].format(wa=wa)
         print(json.dumps(c, ensure_ascii=False), "->", text)
         if dry:
             continue
@@ -53,7 +58,7 @@ def main(dry):
         crm_post("/api/hooks/lead", {"source": "Threads", "user": c["user"], "text": c["text"], "permalink": c["permalink"]})
         subprocess.run([sys.executable, os.path.join(ROOT, "tools", "telegram", "tg.py"), "send",
                         f"🔥 Threads: @{c['user']} написал «{c['text']}» под постом «{c['post']}».\n"
-                        f"Ответили ссылкой на WhatsApp (+{CFG['whatsapp']}) — ждите сообщения.\n{c['permalink']}"])
+                        f"Ответил ссылкой на WhatsApp (+{CFG['whatsapp']}) — ждите сообщения.\n{c['permalink']}"])
     print(f"{len(leads)} new keyword comment(s)")
 
 
