@@ -2925,6 +2925,7 @@ async function waLink(env, code, count) {
    GitHub's schedule stays as the backup; publish.yml runs one at a time and never posts a done slot twice. */
 const MORNING_CRON = '0 4 * * *'; // must match wrangler.toml [triggers]
 const EVENING_CRON = '0 17 * * *'; // 22:00 Almaty; GitHub's own schedule ran 3.5 h late on 2026-10-31
+const PUBLISH_CRON = '*/5 1-18 * * *'; // 06:00–23:55 Almaty: queue publishing + Threads autoreply every 15 min
 
 // Files kept in D1 (connector media, voice notes): drop the old ones so the free database does not fill up.
 async function cleanupMedia(env) {
@@ -2977,6 +2978,11 @@ export default {
     const job = event.cron === MORNING_CRON ? startReport(env, 'morning.yml')
       : event.cron === EVENING_CRON ? startReport(env, 'evening.yml') : autoPublish(env);
     ctx.waitUntil(job);
+    // Threads comment autoreply (funnel.yml) every 15 minutes, 06:05–23:50 Almaty: GitHub's own schedule
+    // runs it only 3–4 times a day (owner 2026-11-29: people must not wait hours for a reply).
+    if (event.cron === PUBLISH_CRON && new Date(event.scheduledTime).getUTCMinutes() % 15 === 5) {
+      ctx.waitUntil(startReport(env, 'funnel.yml'));
+    }
   },
 
   async fetch(req, env) {
