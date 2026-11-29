@@ -149,8 +149,20 @@ def examples():
             print("answer  : AI\n--- SYSTEM ---\n" + build_system(lang, support) + "\n--- USER ---\n" + user_prompt(post, text))
 
 
+def live_examples():
+    """Dry-run helper: send the sample comments to the real model (needs CRM_API_KEY), print answers, publish nothing."""
+    wa = f"wa.me/{CFG['whatsapp']}"
+    post = "Казахстан 🇰🇿 Меня зовут Ильдар, мне 40 лет."
+    for text in EXAMPLES:
+        lang, branch = detect_lang(text), classify(text)
+        answer = fixed_answer(branch, lang, wa) or ai_reply(post, text, lang, is_support(text))
+        print(f"EXAMPLE [{lang}/{branch}] {text!r} -> {answer!r}")
+
+
 def main(dry):
-    if CFG.get("threads_paused"):  # owner 2026-11-28: paused until the replies speak as Ildar, not the shop
+    if dry:
+        live_examples()
+    if CFG.get("threads_paused") and not dry:  # owner 2026-11-28: paused until the replies speak as Ildar, not the shop
         print("paused (content/funnel/settings.json threads_paused)")
         return
     wa = f"wa.me/{CFG['whatsapp']}"
