@@ -14,7 +14,7 @@ Rules first, AI second (docs/director/ARCHITECTURE_V1.md: code before LLM):
   the model may answer SKIP (rude, spam, unclear) and its text is checked (no links, prices, @mentions, shop-speak, ≤ 220 chars); support comments fall back to «Спасибо 🙏».
 Runs on GitHub Actions with funnel.yml every 15 minutes. Settings: content/funnel/settings.json.
 """
-import json, os, re, subprocess, sys, time
+import json, os, random, re, subprocess, sys, time
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.abspath(ROOT))
@@ -27,18 +27,30 @@ INTENT = re.compile(r"цен|сколько стоит|почем|почём|г�
                     r"где взять|ссылк|доставк|каспи|kaspi|в наличии|(?<!что )(?<!чё )(?<!что же )продаете|(?<!что )(?<!чё )продаёте|"
                     r"бағасы|бағаны|бағасын|\bбаға\b|қанша|қалай алуға|қалай алам|тапсырыс|сатып алу|сатып алғым|\bбар ма\b", re.I)
 # offers of services / promotion / MLM / crypto -> polite fixed decline (no model involved)
-OFFER = re.compile(r"приведем|приведём|приводим|приведу|продвижен|раскрутк|таргет|\bsmm\b|агентств|лидогенер|клиентов (для|вам|бизнесу)|"
+OFFER = re.compile(r"приведем|приведём|приводим|приведу|продвижен|раскрутк|таргетолог|настро\w+ таргет|\bsmm\b|агентств|лидогенер|клиентов (для|вам|бизнесу)|"
                    r"сетевой|млм|\bmlm\b|крипт|инвестиц|пассивный доход|пассивный заработок|заработок в интернете|"
                    r"клиент әкел|жарнама", re.I)
 SUPPORT = re.compile(r"поддержива|удачи|успехов|держитесь|так держать|молодец|крутой путь|желаю|вперед|вперёд|"
-                     r"қолдаймын|сәттілік|сәтті|жарайсың|табыс|алға", re.I)
+                     r"класс|супер|круто|огонь|респект|интересно|спасибо|благодар|"
+                     r"қолдаймын|сәттілік|сәтті|жарайсың|жарайсыз|табыс|алға|рақмет|рахмет|тілеймін", re.I)
+STORY = re.compile(r"\bу меня\b|\bя тоже\b|\bтоже\b|\bтак же\b|\bтакое же\b|\bсо мной\b|\bмы тоже\b|\bмне тоже\b", re.I)
+SELL_ASK = re.compile(r"прода|товар|купи|покуп|заказ|магазин|цен|стоит", re.I)
+SELL_OUT = re.compile(r"продаю|продаёт|продает|товар", re.I)
+LATIN_MIX = re.compile(r"[а-яёәғқңөұүһі][a-z]|[a-z][а-яёәғқңөұүһі]", re.I)
+FLAG = re.compile("[\U0001F1E6-\U0001F1FF]")
+STOCK = re.compile(r"будете следить|буду рад, если", re.I)
+SUPPORT_POOL = {
+    "ru": ["Спасибо 🙏", "Спасибо, очень приятно!", "Спасибо! Буду рад, если будете следить, чем закончится",
+           "Спасибо за поддержку 🙌", "Благодарю, это реально мотивирует", "Спасибо! Дальше — больше"],
+    "kk": ["Рақмет 🙏", "Қолдауыңызға рақмет!", "Рақмет, бұл маған үлкен күш береді 🙏",
+           "Рақмет! Не болатынын бірге көреміз", "Көп рақмет 🙌"],
+}
 KK_LETTERS = re.compile(r"[әғқңөұүһіӘҒҚҢӨҰҮҺІ]")
 KK_WORDS = re.compile(r"\b(сәлем|рақмет|қолдаймын|жақсы|сіз|сізге|сізді|мен|емес|қалай|қанша|қай|қайда|иә|жоқ|болсын|"
-                      r"бағасы|тапсырыс|керек|бар ма|өте|көп|рахмет|салем)\b", re.I)
+                      r"бағасы|тапсырыс|керек|бар ма|өте|көп|рахмет|салем|жарайсыз|жарайсың|тілеймін)\b", re.I)
 BAD = re.compile(r"https?://|www\.|wa\.me|@|₸|тенге|тг\b|руб|\$|\d{3,}", re.I)
 SHOPSPEAK = re.compile(r"\bмы\b|\bнаш|магазин|bikas|отпариват|благодарим|рады помочь|отличный вопрос|обратную связь", re.I)
 MAX_REPLY = 220
-FALLBACK = {"ru": "Спасибо 🙏", "kk": "Рақмет 🙏"}
 DECLINE = {"ru": "Спасибо! Пока хочу пройти этот путь сам и честно показать, что получится 🙏",
            "kk": "Рақмет! Әзірге бұл жолды өзім жүріп өтіп, не болатынын шын көрсеткім келеді 🙏"}
 WA_REPLY = {"ru": "Спасибо! Напишите мне в WhatsApp, всё расскажу: {wa}",
@@ -48,18 +60,20 @@ LANG_NOTE = {
     "kk": "Язык ответа: КАЗАХСКИЙ. Комментарий написан по-казахски, ответь по-казахски простым разговорным языком, "
           "на «сіз», коротко, без сложных оборотов. Если не уверен в казахском — ответь SKIP.",
 }
-SUPPORT_NOTE = "Это комментарий-поддержка: коротко и искренне поблагодари (если в нём есть ещё и вопрос — коротко ответь и на него, только фактами из контекста); можно добавить, что будешь рад, если человек будет следить, чем всё закончится."
+SUPPORT_NOTE = "В комментарии есть добрые слова и вопрос: коротко поблагодари и ответь на вопрос только фактами из контекста, без шаблонных фраз."
+STORY_NOTE = "Человек делится своей ситуацией. Ответь на ЕГО ситуацию с сочувствием/пониманием одним предложением, можно пожелать удачи в ответ. Без шаблонных фраз, без рекламы."
 SYSTEM = """Ты — Ильдар Супатаев, предприниматель из Казахстана, аккаунт @ildar.s6 в Threads. Ты сам отвечаешь на комментарии под своими постами.
-Контекст о тебе (ЕДИНСТВЕННЫЕ факты, которые можно использовать): тебе 40 лет, ты из Казахстана, почти 10 лет в онлайн-торговле (с 2016 года);
+Контекст о тебе (ЕДИНСТВЕННЫЕ факты, которые можно использовать): тебе 40 лет, ты из Алматы (Казахстан), почти 10 лет в онлайн-торговле (с 2016 года);
 отказался от таргетированной рекламы в Instagram и TikTok, потому что клиент стал стоить 6–7 тысяч вместо 500–800 тенге; расстался с примерно 10 сотрудниками;
 теперь ведёшь интернет-магазин с помощью ИИ вместо менеджеров и растёшь органически через Threads; продаёшь разные товары для дома; честно делишься опытом предпринимателя.
-Больше ничего о себе не знаешь: не выдумывай личный опыт, цифры, семью, долги, оборот, автомойку, недвижимость, цены, ссылки, @упоминания, другие магазины и маркетплейсы. Если спрашивают о том, чего нет в контексте (например город), не называй — скажи только то, что есть («из Казахстана 🇰🇿»), и можно спросить в ответ.
+Больше ничего о себе не знаешь: не выдумывай личный опыт, цифры, семью, долги, оборот, автомойку, недвижимость, цены, ссылки, @упоминания, другие магазины и маркетплейсы. Если спрашивают о том, чего нет в контексте, не придумывай — скажи только то, что есть, и можно спросить в ответ.
 Правила ответа:
 - Говори от первого лица единственного числа: «я», «мне», «у меня». Никогда «мы», «наш», «магазин», «Bikas», «отпариватель» — только если сам человек это упомянул. К человеку обращайся на «вы»; пол не угадывай, не пиши о нём глаголы прошедшего времени.
+- Не упоминай, что ты что-то продаёшь, и не рекламируй товары — только если человек сам спрашивает, что ты продаёшь или как купить. Не используй эмодзи-флаги. Фразу «буду рад, если будете следить» не используй никогда.
 - Коротко и тепло: 1–2 предложения, не длиннее 220 символов, живой человеческий тон, не больше одного эмодзи, без восклицательных знаков подряд.
 - Без клише: «благодарим за обратную связь», «рады помочь», «отличный вопрос», «спасибо за ваш комментарий».
 - Откликнись на конкретную деталь комментария своими словами, не повторяй его целиком. Можно задать ОДИН простой вопрос в ответ, чтобы разговор продолжился. На слова из 1–3 слов отвечай коротко, без вопросов про то, чего человек не писал.
-- Поддержка («поддерживаю», «удачи», «қолдаймын», «сәттілік», сердечки): коротко искренне поблагодари, можно: «буду рад, если будете следить, чем закончится».
+- Если человек делится своей ситуацией или историей («у меня так же», «тоже уволила всех») — ответь на ЕГО ситуацию с сочувствием или пониманием одним предложением, можно пожелать удачи в ответ.
 - Критика или скепсис: отвечай спокойно и честно, без споров и оправданий, признай сомнение, можно сказать, что покажешь результат в следующих постах.
 - Предложения услуг (агентства, «приведём клиентов», «помогу с продвижением», сетевой маркетинг, крипта): вежливо и коротко откажись: «Спасибо! Пока хочу пройти этот путь сам и честно показать, что получится».
 - Вопрос о цене, где купить, как заказать — не отвечай сам, ответь одним словом SKIP.
@@ -77,37 +91,49 @@ def has_letters(text):
     return bool(re.search(r"[A-Za-zА-Яа-яЁёәғқңөұүһіӘҒҚҢӨҰҮҺІ]", text or ""))
 
 
+def n_words(text):
+    return len(re.findall(r"\w+", text or ""))
+
+
 def classify(text):
-    """Rule branch for a comment: intent / emoji / offer / ai (support hint is separate)."""
+    """Branch: intent / emoji / offer / support (fixed pool, no model) / kk_manual (Kazakh, owner answers) / story / ai."""
+    lang = detect_lang(text)
     if INTENT.search(text):
         return "intent"
     if not text:
         return "emoji"
     if OFFER.search(text):
         return "offer"
+    pure = "?" not in text and not STORY.search(text) and (
+        not has_letters(text) or (SUPPORT.search(text) and n_words(text) <= 5))
+    if lang == "kk":
+        return "support" if pure else "kk_manual"  # Kazakh never goes to the model
+    if pure:
+        return "support"
+    if STORY.search(text):
+        return "story"
     return "ai"
 
 
-def is_support(text):
-    return bool(SUPPORT.search(text)) or (bool(text) and not has_letters(text))
-
-
-def build_system(lang, support):
-    return SYSTEM + "\n\n" + LANG_NOTE[lang] + ("\n" + SUPPORT_NOTE if support else "")
+def build_system(lang, branch="ai", comment=""):
+    note = STORY_NOTE if branch == "story" else (SUPPORT_NOTE if SUPPORT.search(comment) else "")
+    return SYSTEM + "\n\n" + LANG_NOTE["ru"] + ("\n" + note if note else "")
 
 
 def user_prompt(post, comment):
     return f"Пост: {post}\nКомментарий: {comment}"  # same template as replyHook in crm/cf/src/worker.js
 
 
-def ai_reply(post, comment, lang="ru", support=False):
-    r = crm_post("/api/hooks/reply", {"system": build_system(lang, support), "post": post, "comment": comment})
+def ai_reply(post, comment, lang="ru", branch="ai"):
+    r = crm_post("/api/hooks/reply", {"system": build_system(lang, branch, comment), "post": post, "comment": comment})
     text = ((r or {}).get("reply") or "").strip().strip('"«»')
     bad = (not text or text.upper().startswith("SKIP") or BAD.search(text) or len(text) > MAX_REPLY
-           or (SHOPSPEAK.search(text) and not SHOPSPEAK.search(comment)))
+           or LATIN_MIX.search(text) or FLAG.search(text) or STOCK.search(text)
+           or (SHOPSPEAK.search(text) and not SHOPSPEAK.search(comment))
+           or (SELL_OUT.search(text) and not SELL_ASK.search(comment)))
     if bad:
-        return FALLBACK[lang] if support else None  # fallback only for clear support comments
-    return text
+        return None
+    return text[0].upper() + text[1:]
 
 
 def fixed_answer(branch, lang, wa):
@@ -117,7 +143,18 @@ def fixed_answer(branch, lang, wa):
         return "🙌"
     if branch == "offer":
         return DECLINE[lang]
+    if branch == "support":
+        return random.choice(SUPPORT_POOL[lang])
     return None
+
+
+def fresh(c, minutes=20):
+    """True if the comment is younger than `minutes` (cron runs every 15 min, so a manual-note is sent once)."""
+    try:
+        t = time.mktime(time.strptime(c["at"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        return time.time() - t <= minutes * 60
+    except Exception:
+        return True
 
 
 def tg(text):
@@ -127,7 +164,8 @@ def tg(text):
 EXAMPLES = ["а что продаете то? удачи вам", "Честный формат… Я Азамат, мы приводим бизнесу клиентов из Тредса",
             "на самом деле ничего, все есть, наоборот расхламляюсь", "Поддерживаю!", "Қолдаймын 🙏", "Сәттілік!",
             "Сколько стоит?", "Бағасы қанша?", "не верю, все так говорят", "ИИ вместо людей — это жестоко",
-            "Где купить?", "👍", "", "тоже уволила всех, держитесь", "Қай қаладансыз?"]
+            "Где купить?", "👍", "", "тоже уволила всех, держитесь", "Қай қаладансыз?",
+            "у меня так же было с таргетом", "Класс!", "🔥", "Жарайсыз!"]
 
 
 def examples():
@@ -138,15 +176,18 @@ def examples():
         lang = detect_lang(text)
         keyword = is_keyword(text)
         branch = "keyword(funnel.py)" if keyword else classify(text)
-        support = branch == "ai" and is_support(text)
         print("=" * 78)
-        print(f"comment : {text!r}\nlanguage: {lang}\nbranch  : {branch}" + (" +support (fallback «%s»)" % FALLBACK[lang] if support else ""))
+        print(f"comment : {text!r}\nlanguage: {lang}\nbranch  : {branch}")
         if keyword:
             print("answer  :", CFG["replies_kk" if lang == "kk" else "replies"][0].format(wa=wa))
-        elif branch != "ai":
+        elif branch == "kk_manual":
+            print("answer  : none (Kazakh, never sent to the model; Telegram note to the owner)")
+        elif branch == "support":
+            print("answer  : random from pool:", SUPPORT_POOL[lang])
+        elif branch not in ("ai", "story"):
             print("answer  :", fixed_answer(branch, lang, wa))
         else:
-            print("answer  : AI\n--- SYSTEM ---\n" + build_system(lang, support) + "\n--- USER ---\n" + user_prompt(post, text))
+            print("answer  : AI\n--- SYSTEM ---\n" + build_system(lang, branch, text) + "\n--- USER ---\n" + user_prompt(post, text))
 
 
 def live_examples():
@@ -155,7 +196,7 @@ def live_examples():
     post = "Казахстан 🇰🇿 Меня зовут Ильдар, мне 40 лет."
     for text in EXAMPLES:
         lang, branch = detect_lang(text), classify(text)
-        answer = fixed_answer(branch, lang, wa) or ai_reply(post, text, lang, is_support(text))
+        answer = fixed_answer(branch, lang, wa) or (ai_reply(post, text, lang, branch) if branch in ("ai", "story") else None)
         print(f"EXAMPLE [{lang}/{branch}] {text!r} -> {answer!r}")
 
 
@@ -175,7 +216,9 @@ def main(dry):
             continue  # funnel.py answers trigger words with the WhatsApp link
         lang = detect_lang(text)
         branch = classify(text)
-        answer = fixed_answer(branch, lang, wa) or ai_reply(c.get("post", ""), text, lang, is_support(text))
+        answer = fixed_answer(branch, lang, wa) or (ai_reply(c.get("post", ""), text, lang, branch) if branch in ("ai", "story") else None)
+        if branch == "kk_manual" and not dry and fresh(c):
+            tg(f"Казахский комментарий без ответа: @{c['user']} «{text}» — ответьте сами.\n{c['permalink']}")
         lead = branch == "intent"
         print(json.dumps(c, ensure_ascii=False), f"[{lang}/{branch}] ->", answer)
         if dry or not answer:
