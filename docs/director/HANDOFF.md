@@ -38,7 +38,7 @@
 - **Субтитры — слово в слово**; перед отправкой — повторное распознавание, сверка, проверка стыков на «а/э» (`docs/director/QA_CHECKLIST.md`).
 - Распознавание: ElevenLabs НЕ используем (15.11). `pip install faster-whisper` (владелец разрешил), `HF_HUB_DISABLE_XET=1`, модель medium, звук numpy. Скрипты-образцы монтажа: `bikas-music/reels/_scripts/` (r58 — свежий). Монтирует Олжас (монтажёр), Арман проверяет.
 - **Мощные первые кадры:** `bikas-music/power_frames/ready/PF-01…17_u.mp4` (каталог `CATALOG.md`). Новые заводские видео — Claude в Chrome даёт прямые .mp4 с Alibaba (`docs/content/REF_SEARCH.md` «Задание 9»).
-- Публикация после «одобряю»: файл → `content/reels/REEL-xx/` → `tools/instagram/publish_reel.py URL caption.txt out.json --trial auto` + `--story` + `tools/tiktok/tt.py draft` + подпись в бот.
+- Публикация после «одобряю»: файл → `content/reels/REEL-xx/` → `tools/instagram/publish_reel.py URL caption.txt out.json` (БЕЗ --trial, владелец 29.11) + `--story` + `tools/tiktok/tt.py draft` + подпись в бот.
 - **Правила от Армана Калижарова:** `docs/content/ARMAN_PLAYBOOK.md` (разбор — `REF_ANALYSIS_05.md`). Свои темы не придумывать без запроса. Долю заголовков-запретов владелец ещё не назвал.
 - Владельцу называть сотрудников «имя (должность)». VoiceStudio — на ноутбук владельца (ответа про видеокарту нет).
 - Сеть среды: добавлены Alibaba (4 адреса), Google Drive (2), Hugging Face CDN (3).
