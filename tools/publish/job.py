@@ -27,13 +27,15 @@ def get(url):
     return json.load(urllib.request.urlopen(url, timeout=60))
 
 
-def reel(code, sha):
+def reel(code, sha, trial="manual"):
     import os
     folder = f"content/reels/{code}"
-    mp4 = next(f"{folder}/{n}" for n in sorted(os.listdir(folder)) if n.endswith("_muzyka.mp4"))
+    names = sorted(os.listdir(folder))
+    mp4 = next((f"{folder}/{n}" for n in names if n.endswith("_muzyka.mp4")), f"{folder}/{code}.mp4")
     url = f"https://raw.githubusercontent.com/{REPO}/{sha}/{mp4}"
     cap = f"{folder}/caption.txt"
-    if sh(sys.executable, "tools/instagram/publish_reel.py", url, cap, f"{folder}/published.json").returncode:
+    extra = [] if trial in ("", "none") else ["--trial", trial]  # owner 2026-11-30: trial manual, he graduates it himself
+    if sh(sys.executable, "tools/instagram/publish_reel.py", url, cap, f"{folder}/published.json", *extra).returncode:
         tg("send", f"❌ {code}: Reels не опубликован, разбираюсь.")
         sys.exit(1)
     pub = json.load(open(f"{folder}/published.json"))
@@ -67,14 +69,14 @@ def thread(code, sha):
     return pub["permalink"], chain_ok, len(pub["ids"]), tiktok, not has_slides
 
 
-def main(kind, code, sha, date, hhmm, title):
+def main(kind, code, sha, date, hhmm, title, trial="manual"):
     if kind == "reel":
-        link, cap_ok, story_ok, tiktok, mp4, cap = reel(code, sha)
-        tg("send", f"✅ Опубликовано: {hhmm} · Ролик {code} «{title}»\nReels: {link}"
-                   f"{'' if cap_ok else ' (⚠️ подпись отличается — проверяю)'}\n"
-                   f"Stories: {'опубликовано' if story_ok else '⚠️ не вышло'}\nTikTok: {tiktok}")
-        if "не принят" in tiktok:
-            tg("video", mp4, "Файл для ручной загрузки в TikTok")
+        link, cap_ok, story_ok, tiktok, mp4, cap = reel(code, sha, trial)
+        # owner 2026-11-29: the bot gets ONLY the caption text; a short warning only if something failed
+        problems = [x for x, bad in (("Stories не вышли", not story_ok),
+                                     ("черновик TikTok не принят", "не принят" in tiktok)) if bad]
+        if problems:
+            tg("send", f"⚠️ {code}: " + ", ".join(problems))
         tg("send", open(cap).read().strip())
     else:
         link, chain_ok, n, tiktok, sent = thread(code, sha)
@@ -100,4 +102,4 @@ def main(kind, code, sha, date, hhmm, title):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:7])
+    main(*sys.argv[1:8])

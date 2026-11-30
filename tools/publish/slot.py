@@ -86,6 +86,13 @@ def run(date, hhmm, items, q):
             sh(sys.executable, "tools/threads/replies.py", "reply", pid, it["reply"])
         sync_push(f"{code}: published")
         return
+    if it["kind"] == "reel":  # owner 2026-11-30: Reels go out from the queue too (trial manual + Stories + TikTok draft)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        if sh(sys.executable, "tools/publish/job.py", "reel", code, sha, date, hhmm, it["title"],
+              it.get("trial", "manual")).returncode:
+            sys.exit(1)
+        sync_push(f"{code}: published")
+        return
     slides = sorted(glob.glob(f"content/carousels/{code}/0*.jpg"))
     sh(sys.executable, "tools/telegram/tg.py", "send",
        f"✅ {hhmm} · Карусель {code} «{it['title']}» — загрузите в TikTok вручную ({len(slides)} слайдов ниже), "

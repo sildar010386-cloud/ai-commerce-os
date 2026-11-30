@@ -28,6 +28,15 @@
   "approved": true
  },
  {
+  "time": "16:02",
+  "kind": "reel",
+  "code": "REEL-63",
+  "title": "Как узнать, где ваша посылка",
+  "type": "личный бренд",
+  "approved": true,
+  "trial": "manual"
+ },
+ {
   "time": "19:00",
   "kind": "thread",
   "code": "T-276",
