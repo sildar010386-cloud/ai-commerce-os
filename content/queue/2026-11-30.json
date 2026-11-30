@@ -36,7 +36,8 @@
   "title": "Как узнать, где ваша посылка",
   "type": "личный бренд",
   "approved": true,
-  "trial": "manual"
+  "trial": "manual",
+  "fails": 1
  },
  {
   "time": "19:00",
