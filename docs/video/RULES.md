@@ -41,3 +41,9 @@
 - **Motion style + 3D (owner, 2026-10-15):** reels use the HyperFrames fx layer (`tools/video/hyperframes/fx.py`: compact top-band widgets, callout on a real crease, before/after wipe only when the same garment is visibly creased → smooth, 3–5 quiet SFX via `tools/video/add_sfx.py`) and, where footage is missing, 2–3 s Remotion/Three.js 3D inserts textured with a photo of our own garment (`tools/video/remotion/`). Effects in moderation, only where they fit; check every second before sending, self-score ≥ 7/10, never send raw drafts.
 - Content workflow (owner-approved, free): owner uploads raw clips as assets of a GitHub Release (tag `raw-NN`) in this repo; Claude downloads them in the session, reviews frames (contact sheets to save usage), edits 9:16 videos with ffmpeg, voices them with ElevenLabs (env `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`; host `api.elevenlabs.io` must be allowed), burns subtitles from the script, and sends finished MP4s to the owner in chat. Scripts: `docs/content/CONTENT_PLAYBOOK.md`.
 - Voice: owner-approved ElevenLabs settings and stress rules in `content/voice/VOICE.md` (model `eleven_multilingual_v2`, never `eleven_v3`). Video builder: `tools/video/`. Video production order (owner-approved): `docs/content/CONTENT_PLAYBOOK.md` §12; background music from the private repo `sildar010386-cloud/bikas-music` (add_repo + clone), catalog and mix settings in `content/music/`.
+
+## Что можно вырезать в говорящей голове (владелец, 30.11, обязательно)
+- Вырезать ТОЛЬКО: паузы, «а», «э», «м», явные оговорки и неудачные дубли (оставлять последний удачный).
+- Смысловой текст владельца НЕ вырезать никогда — даже если его нет в сценарии, он кажется лишним или распознавание его плохо слышит. Это его опыт и его слова.
+- «Слова-паразиты» как смысловые обороты («и знаю, о чём говорю», «если честно» и т.п.) — не трогать без отдельной просьбы владельца.
+- Сомневаешься — оставь и спроси.
