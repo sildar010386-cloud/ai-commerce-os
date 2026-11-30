@@ -169,3 +169,11 @@ test('status sent: delivery required, track required for СДЭК/Казпочт
   assert.equal(r.status, 200);
   assert.equal((await orderOf(d.id)).status, 'sent');
 });
+
+test('address label and Kazakh address words (2026-11-30)', () => {
+  const E = require('../public/extract.js');
+  assert.equal(E.extractOrderFields(['Адрес Ораза Исаева 25']).address, 'Ораза Исаева 25');
+  assert.equal(E.extractOrderFields(['Адрес какой у вас?']).address, '');
+  assert.equal(E.extractOrderFields(['Мекенжай: Абай даңғылы 10, 5 пәтер']).address, 'Абай даңғылы 10, 5 пәтер');
+  assert.equal(E.extractOrderFields(['Алматы, Айнабұлақ ықшамауданы 3, 12 үй']).address, 'Айнабұлақ ықшамауданы 3, 12 үй');
+});
