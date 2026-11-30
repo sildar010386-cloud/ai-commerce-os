@@ -30,13 +30,26 @@ jobs:
         with:
           ref: ${{ vars.PUBLISH_BRANCH || 'claude/practical-mendel-vjtsd5' }}
           fetch-depth: 50
+      - name: Private repo for the TikTok token (Reels drafts), sparse, no music
+        env:
+          BIKAS_MUSIC_TOKEN: ${{ secrets.BIKAS_MUSIC_TOKEN }}
+        run: |
+          if [ -n "$BIKAS_MUSIC_TOKEN" ]; then
+            git clone -q --depth 1 --filter=blob:none --sparse "https://x-access-token:${BIKAS_MUSIC_TOKEN}@github.com/sildar010386-cloud/bikas-music" /tmp/bikas-music
+            git -C /tmp/bikas-music sparse-checkout set secrets
+            git -C /tmp/bikas-music config user.name "bikas-autopublish"
+            git -C /tmp/bikas-music config user.email "bikas-autopublish@users.noreply.github.com"
+          fi
       - name: Publish due slots
         env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           CRM_API_KEY: ${{ secrets.CRM_API_KEY }}
-          BIKAS_MUSIC: /tmp/no-private-repo
+          BIKAS_MUSIC: /tmp/bikas-music
           SLOT_DATE: ${{ inputs.date }}
           SLOT_TIME: ${{ inputs.time }}
         run: |
