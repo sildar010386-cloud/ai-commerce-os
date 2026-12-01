@@ -2982,6 +2982,10 @@ export default {
     // runs it only 3–4 times a day (owner 2026-11-29: people must not wait hours for a reply).
     if (event.cron === PUBLISH_CRON && new Date(event.scheduledTime).getUTCMinutes() % 15 === 5) {
       ctx.waitUntil(startReport(env, 'funnel.yml'));
+      // Safety net (owner 2026-12-01: the 10:00 post did not start): also run the queue every 15 min 09:05-21:50 Almaty.
+      // publish.yml --due is idempotent (does nothing when no slot is due).
+      const h = (new Date(event.scheduledTime).getUTCHours() + 5) % 24;
+      if (h >= 9 && h <= 21) ctx.waitUntil(startReport(env, 'publish.yml'));
     }
   },
 
