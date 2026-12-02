@@ -73,6 +73,12 @@ def main(args):
     print(text)
     if "--print" in args:
         return
+    # owner 2026-12-02: reports only at the agreed time. GitHub's own schedule sometimes starts 10-18 hours late
+    # (02.12 it ran at 03:51 and took the day's slot), so outside 08:00-11:59 Almaty nothing is sent.
+    hour = datetime.datetime.now(ALMATY).hour
+    if not 8 <= hour < 12 and "--force" not in args:
+        print(f"outside the 08-12 window (hour {hour}), not sent")
+        return
     marker = os.path.join(ROOT, "content", "stats", f"morning-{today}.sent")
     subprocess.run(["git", "pull", "-q", "--rebase"], cwd=ROOT)
     if os.path.exists(marker):
