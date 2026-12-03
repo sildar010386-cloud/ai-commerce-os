@@ -37,7 +37,9 @@
   "type": "личный бренд",
   "approved": true,
   "trial": "manual",
-  "note": "публикует Claude из сессии в 18:00 (publish.sh): секрет IG в GitHub устарел; слот 18:00 занят T-292 — автоматом не запускается"
+  "note": "публикует Claude из сессии в 18:00 (publish.sh): секрет IG в GitHub устарел; слот 18:00 занят T-292 — автоматом не запускается",
+  "done": "18:01",
+  "url": "https://www.instagram.com/reel/DgfMC1ooXfp/"
  },
  {
   "time": "19:30",
