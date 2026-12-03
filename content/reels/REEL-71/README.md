@@ -25,3 +25,5 @@
 - Рабочие файлы: `/home/user/work/reel71/` (sheet.jpg, check_start.jpg, check_mid.jpg, check_end.jpg).
 
 Правка Армана-директора 03.12: субтитр «Ночью в выходной» → «Ночью, выходной,» (как сказано в речи, whisper 0,97 в исходнике и готовом). Пересборка тем же render.py: 28,8 с, −14,1 LUFS, пик −1,4 dBFS; фильтр и наезды не менялись. Статус: ждёт одобрения владельца.
+
+Статус: опубликовано 03.12.2026 15:12 Алматы — Stories https://www.instagram.com/stories/ildar.s6/4043888553858740094, Reels (пробный MANUAL) https://www.instagram.com/reel/Dgex31wBt76/, TikTok — черновик во входящих, описание — в боте.
