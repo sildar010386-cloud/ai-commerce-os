@@ -24,6 +24,16 @@
   "approved": true
  },
  {
+  "time": "18:00",
+  "kind": "reel",
+  "code": "REEL-72",
+  "title": "Как заказать подарок к празднику и не остаться без него",
+  "type": "личный бренд",
+  "approved": true,
+  "trial": "manual",
+  "note": "публикует Claude из сессии в 18:00 (publish.sh): секрет IG в GitHub устарел; слот 18:00 занят T-292 — автоматом не запускается"
+ },
+ {
   "time": "19:30",
   "kind": "thread",
   "code": "T-290",
