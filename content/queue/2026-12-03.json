@@ -59,7 +59,8 @@
   "type": "личный бренд",
   "approved": true,
   "trial": "manual",
-  "note": "публикует Claude из сессии в 21:00 (publish.sh): секрет IG в GitHub устарел"
+  "note": "публикует Claude из сессии в 21:00 (publish.sh): секрет IG в GitHub устарел",
+  "fails": 1
  },
  {
   "time": "21:30",
