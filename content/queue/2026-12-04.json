@@ -53,6 +53,8 @@
   "type": "личный бренд",
   "approved": true,
   "trial": "manual",
-  "note": "одобрено владельцем 04.12; публикует Claude из сессии в 18:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел; слот 18:00 занят T-296 — автоматом не запускается"
+  "note": "одобрено владельцем 04.12; публикует Claude из сессии в 18:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел; слот 18:00 занят T-296 — автоматом не запускается",
+  "done": "18:01",
+  "url": "https://www.instagram.com/reel/Dghw4SlSmG0/"
  }
 ]
