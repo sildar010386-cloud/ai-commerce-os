@@ -70,6 +70,7 @@
   "type": "личный бренд",
   "approved": true,
   "trial": "manual",
-  "note": "одобрено владельцем 05.12; публикует Claude из сессии в 21:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел"
+  "note": "одобрено владельцем 05.12; публикует Claude из сессии в 21:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел",
+  "fails": 1
  }
 ]
