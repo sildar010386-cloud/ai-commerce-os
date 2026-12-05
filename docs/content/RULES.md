@@ -1,5 +1,6 @@
 # Правила контента (органика): охват, продажи, расписание, публикации
 
+- **Owner 2026-12-05 (main rule for scripts): every reel script, Threads post and hook is made through the connected skills, per `docs/content/SCRIPT_METHOD.md` (diversity matrix, 3 candidates per slot, hook scoring). Price in tenge in at most 1 of 5 posts / 1 of 3 scripts; never «я с 2016 / 10 лет в онлайн-бизнесе»; no two pieces in a batch alike.**
 - **Всё полезное от Армана Калижарова для наших роликов (владелец, 2026-11-18):** `docs/content/ARMAN_PLAYBOOK.md` — заголовки «если/почему/как», 5 шаблонов заголовков-запретов, что залетает в охватных, длина, плашка, субтитры с жёлтым словом, повтор удачного.
 
 Перенесено из CLAUDE.md 2026-11-12 без изменений.
