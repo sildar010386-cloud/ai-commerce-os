@@ -71,7 +71,7 @@
   "approved": true,
   "trial": "manual",
   "note": "одобрено владельцем 05.12; публикует Claude из сессии в 21:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел",
-  "fails": 2,
+  "fails": 3,
   "status": "done",
   "url": "https://www.instagram.com/reel/DgkqOZBB1fA/",
   "media_id": "18185309644448483",
