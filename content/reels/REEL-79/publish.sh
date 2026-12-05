@@ -1,5 +1,5 @@
 #!/bin/bash
-# REEL-79 publish (needs owner approval; time set by the owner): Reels trial first, then Stories, TikTok draft, caption to the bot
+# REEL-79 publish (owner approved 2026-12-05, release 18:00 Almaty): Reels trial first, then Stories, TikTok draft, caption to the bot
 set -e
 cd /home/user/ai-commerce-os
 SHA=$(git log -1 --format=%H -- content/reels/REEL-79/REEL-79.mp4)
