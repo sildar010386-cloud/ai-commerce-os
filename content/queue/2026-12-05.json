@@ -48,5 +48,15 @@
   "approved": true,
   "trial": "manual",
   "note": "одобрено владельцем 05.12; публикует Claude из сессии в 18:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; слот 18:00 занят T-301 — автоматом не запускается"
+ },
+ {
+  "time": "21:00",
+  "kind": "reel",
+  "code": "REEL-80",
+  "title": "Хотите цены как в Китае?",
+  "type": "личный бренд",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 05.12; публикует Claude из сессии в 21:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел"
  }
 ]
