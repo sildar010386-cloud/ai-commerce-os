@@ -56,5 +56,19 @@
   "media_id": "18011180505008398",
   "published_at": "2026-12-06T11:11:07Z",
   "done": "16:11"
+ },
+ {
+  "time": "19:00",
+  "kind": "reel",
+  "code": "REEL-82",
+  "title": "Если доставка с Pinduoduo «бесплатная», почему в корзине доплата",
+  "type": "личный бренд",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 06.12, опубликовано вручную из сессии по напоминанию (publish.sh), не через очередь",
+  "url": "https://www.instagram.com/reel/DgnBaJaI_3l/",
+  "media_id": "18123522632516893",
+  "published_at": "2026-12-06T14:02:29Z",
+  "done": "19:02"
  }
 ]
