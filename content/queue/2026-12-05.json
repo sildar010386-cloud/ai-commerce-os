@@ -1,82 +1,81 @@
 [
- {
-  "time": "15:00",
-  "kind": "thread",
-  "code": "T-299",
-  "title": "Закончите фразу: «Самое бесячее сообщение от продавца это…»",
-  "type": "личный бренд",
-  "approved": true,
-  "fails": 1,
-  "done": "15:00",
-  "url": "https://www.threads.com/@ildar.s6/post/DgkBrj7Fayh"
- },
- {
-  "time": "16:30",
-  "kind": "thread",
-  "code": "T-300",
-  "title": "Как мы ждём посылку с Казпочты: трек смотрим каждый час, пот",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "16:30",
-  "url": "https://www.threads.com/@ildar.s6/post/DgkLbU-EYqB"
- },
- {
-  "time": "18:00",
-  "kind": "thread",
-  "code": "T-301",
-  "title": "3 отговорки курьера, которые мы знаем наизусть: «Я уже подъе",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "18:00",
-  "url": "https://www.threads.com/@ildar.s6/post/DgkVt7NFYDL"
- },
- {
-  "time": "19:30",
-  "kind": "thread",
-  "code": "T-302",
-  "title": "Непопулярное мнение: продавец, который отвечает за секунду, ",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "19:30",
-  "url": "https://www.threads.com/@ildar.s6/post/DgkgRWUIHxM"
- },
- {
-  "time": "21:30",
-  "kind": "thread",
-  "code": "T-303",
-  "title": "Продавец отвечает голосовыми сразу или текстом, но через сут",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "21:30",
-  "url": "https://www.threads.com/@ildar.s6/post/DgktxE_FDWx"
- },
- {
-  "time": "18:00",
-  "kind": "reel",
-  "code": "REEL-79",
-  "title": "Почему не отвечаете? Вы что, спите?",
-  "type": "личный бренд",
-  "approved": true,
-  "trial": "manual",
-  "note": "одобрено владельцем 05.12; публикует Claude из сессии в 18:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; слот 18:00 занят T-301 — автоматом не запускается",
-  "status": "done",
-  "url": "https://www.instagram.com/reel/DgkVoZ2OvQp/",
-  "media_id": "17999274633114427",
-  "published_at": "2026-12-05T13:01:18Z"
- },
- {
-  "time": "21:00",
-  "kind": "reel",
-  "code": "REEL-80",
-  "title": "Хотите цены как в Китае?",
-  "type": "личный бренд",
-  "approved": true,
-  "trial": "manual",
-  "note": "одобрено владельцем 05.12; публикует Claude из сессии в 21:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел",
-  "fails": 3,
-  "status": "done",
-  "url": "https://www.instagram.com/reel/DgkqOZBB1fA/",
-  "media_id": "18185309644448483",
-  "published_at": "2026-12-05T16:01:25Z"
- }
+  {
+    "time": "15:00",
+    "kind": "thread",
+    "code": "T-299",
+    "title": "Закончите фразу: «Самое бесячее сообщение от продавца это…»",
+    "type": "личный бренд",
+    "approved": true,
+    "fails": 1,
+    "done": "15:00",
+    "url": "https://www.threads.com/@ildar.s6/post/DgkBrj7Fayh"
+  },
+  {
+    "time": "16:30",
+    "kind": "thread",
+    "code": "T-300",
+    "title": "Как мы ждём посылку с Казпочты: трек смотрим каждый час, пот",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "16:30",
+    "url": "https://www.threads.com/@ildar.s6/post/DgkLbU-EYqB"
+  },
+  {
+    "time": "18:00",
+    "kind": "thread",
+    "code": "T-301",
+    "title": "3 отговорки курьера, которые мы знаем наизусть: «Я уже подъе",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "18:00",
+    "url": "https://www.threads.com/@ildar.s6/post/DgkVt7NFYDL"
+  },
+  {
+    "time": "19:30",
+    "kind": "thread",
+    "code": "T-302",
+    "title": "Непопулярное мнение: продавец, который отвечает за секунду, ",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "19:30",
+    "url": "https://www.threads.com/@ildar.s6/post/DgkgRWUIHxM"
+  },
+  {
+    "time": "21:30",
+    "kind": "thread",
+    "code": "T-303",
+    "title": "Продавец отвечает голосовыми сразу или текстом, но через сут",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "21:30",
+    "url": "https://www.threads.com/@ildar.s6/post/DgktxE_FDWx"
+  },
+  {
+    "time": "18:00",
+    "kind": "reel",
+    "code": "REEL-79",
+    "title": "Почему не отвечаете? Вы что, спите?",
+    "type": "личный бренд",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 05.12; публикует Claude из сессии в 18:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; слот 18:00 занят T-301 — автоматом не запускается",
+    "url": "https://www.instagram.com/reel/DgkVoZ2OvQp/",
+    "media_id": "17999274633114427",
+    "published_at": "2026-12-05T13:01:18Z",
+    "done": "18:01"
+  },
+  {
+    "time": "21:00",
+    "kind": "reel",
+    "code": "REEL-80",
+    "title": "Хотите цены как в Китае?",
+    "type": "личный бренд",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 05.12; публикует Claude из сессии в 21:00 (publish.sh): Reels пробный → Stories → TikTok черновик → подпись в бот; секрет IG в GitHub устарел",
+    "url": "https://www.instagram.com/reel/DgkqOZBB1fA/",
+    "media_id": "18185309644448483",
+    "published_at": "2026-12-05T16:01:25Z",
+    "done": "21:01"
+  }
 ]
