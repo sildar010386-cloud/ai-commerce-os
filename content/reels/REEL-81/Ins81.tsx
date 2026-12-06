@@ -2,6 +2,7 @@
 import React, {useMemo} from "react";
 import {AbsoluteFill, spring, useCurrentFrame, useVideoConfig, Easing} from "remotion";
 import {ThreeCanvas} from "@remotion/three";
+import {useThree} from "@react-three/fiber";
 import * as THREE from "three";
 
 const RED = "#E53935", YEL = "#F2E27D", FONT = "Inter, 'Inter Display', sans-serif";
@@ -111,24 +112,24 @@ export const People81: React.FC = () => {
   );
 };
 
-// ---------------------------------------------------------------- 2. 3D street: signs glow, then go out
+// ---------------------------------------------------------------- 2. 3D street: signs glow, go out only in the last 0.7 s
 const SIGNS = [
-  {txt: "МАГАЗИН", col: "#ff9f1c", x: -1.05, y: 2.2, z: 0, on: 0.30, off: 2.45},
-  {txt: "КАФЕ", col: "#2ec4b6", x: 1.05, y: 2.9, z: -1.7, on: 0.50, off: 2.65},
-  {txt: "РЕСТОРАН", col: "#ff4d6d", x: -1.05, y: 3.6, z: -3.4, on: 0.70, off: 2.85},
-  {txt: "ТЦ", col: "#7b8cff", x: 1.05, y: 4.3, z: -5.1, on: 0.90, off: 3.05},
-  {txt: "АПТЕКА", col: "#5fd35f", x: -1.05, y: 5.0, z: -6.8, on: 1.10, off: 3.20},
+  {txt: "МАГАЗИН", col: "#ff9f1c", x: -1.3, y: 1.3, z: 0, on: 0.15, off: 2.80},
+  {txt: "КАФЕ", col: "#2ec4b6", x: 1.3, y: 1.3, z: 0, on: 0.30, off: 2.90},
+  {txt: "РЕСТОРАН", col: "#ff4d6d", x: -1.3, y: 2.95, z: -2.2, on: 0.45, off: 3.00},
+  {txt: "ТЦ", col: "#7b8cff", x: 1.3, y: 2.95, z: -2.2, on: 0.60, off: 3.10},
+  {txt: "АПТЕКА", col: "#5fd35f", x: 0, y: 4.45, z: -4.4, on: 0.75, off: 3.20},
 ];
 const level = (t: number, on: number, off: number) => {
-  let b = sm(on, on + 0.18, t) * (0.85 + 0.15 * Math.sin(t * 40 + on * 9));
+  let b = sm(on, on + 0.18, t) * (0.9 + 0.1 * Math.sin(t * 40 + on * 9));
   if (t > on && t < on + 0.18) b *= 0.5 + 0.5 * rnd(Math.floor(t * 30) + on * 7);
-  const o = 1 - sm(off, off + 0.22, t);
-  if (t > off && t < off + 0.22) b *= 0.4 + 0.6 * rnd(Math.floor(t * 30) + off * 5);
+  const o = 1 - sm(off, off + 0.16, t);
+  if (t > off && t < off + 0.16) b *= 0.4 + 0.6 * rnd(Math.floor(t * 30) + off * 5);
   return Math.max(0, b * o);
 };
 const SW = 640, SH = 200;
 const halo = (() => {const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d")!; const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);})();
-const Sign: React.FC<{s: typeof SIGNS[0]; b: number}> = ({s, b}) => {
+const Sign: React.FC<{s: typeof SIGNS[0]; b: number; refl?: boolean}> = ({s, b, refl}) => {
   const cv = useMemo(() => {const c = document.createElement("canvas"); c.width = SW; c.height = SH; return c;}, []);
   const tex = useMemo(() => {const x = new THREE.CanvasTexture(cv); x.colorSpace = THREE.SRGBColorSpace; return x;}, [cv]);
   const g = cv.getContext("2d")!;
@@ -136,35 +137,94 @@ const Sign: React.FC<{s: typeof SIGNS[0]; b: number}> = ({s, b}) => {
   const col = new THREE.Color(s.col);
   g.fillStyle = `rgb(${mix(18, Math.round(col.r * 255 * 0.28))},${mix(20, Math.round(col.g * 255 * 0.28))},${mix(26, Math.round(col.b * 255 * 0.28))})`; g.fillRect(0, 0, SW, SH);
   g.strokeStyle = b > 0.05 ? s.col : "#2a2d36"; g.globalAlpha = 0.35 + 0.65 * b; g.lineWidth = 10; g.strokeRect(8, 8, SW - 16, SH - 16); g.globalAlpha = 1;
-  g.font = "900 120px Inter"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.textAlign = "center"; g.textBaseline = "middle";
   g.fillStyle = b > 0.05 ? `rgba(255,255,255,${0.35 + 0.65 * b})` : "#2d313b";
   if (b > 0.05) {g.shadowColor = s.col; g.shadowBlur = 40 * b;}
-  let fs = 120; g.font = `900 ${fs}px Inter`; while (g.measureText(s.txt).width > SW - 70) {fs -= 6; g.font = `900 ${fs}px Inter`;}
+  let fs = 140; g.font = `900 ${fs}px Inter`; while (g.measureText(s.txt).width > SW - 60) {fs -= 6; g.font = `900 ${fs}px Inter`;}
   g.fillText(s.txt, SW / 2, SH / 2 + 6); g.shadowBlur = 0;
   tex.needsUpdate = true;
+  const k = refl ? 0.3 : 1; const side = refl ? THREE.DoubleSide : THREE.FrontSide;
   return (
     <group position={[s.x, s.y, s.z]}>
-      <mesh><planeGeometry args={[1.6, 0.5]} /><meshBasicMaterial map={tex} toneMapped={false} /></mesh>
-      <mesh position={[0, 0, -0.05]}><planeGeometry args={[4.2, 2.6]} /><meshBasicMaterial map={halo} color={s.col} transparent opacity={0.55 * b} depthWrite={false} blending={THREE.AdditiveBlending} /></mesh>
-      <mesh position={[0, -0.78, -0.03]}><boxGeometry args={[1.9, 1.1, 0.06]} /><meshStandardMaterial color="#1a1f2b" /></mesh>
-      {[-0.6, 0, 0.6].map((wx, i) => (
-        <mesh key={i} position={[wx, -0.78, 0.01]}><planeGeometry args={[0.42, 0.7]} /><meshBasicMaterial color={s.col} transparent opacity={0.08 + 0.8 * b * (0.8 + 0.2 * rnd(i + s.x * 3))} /></mesh>
+      <mesh><planeGeometry args={[2.5, 0.78]} /><meshBasicMaterial map={tex} toneMapped={false} transparent opacity={k} side={side} /></mesh>
+      <mesh position={[0, 0, -0.05]}><planeGeometry args={[5.2, 3.2]} /><meshBasicMaterial map={halo} color={s.col} transparent opacity={0.5 * b * k} depthWrite={false} blending={THREE.AdditiveBlending} side={side} /></mesh>
+      <mesh position={[0, -0.9, -0.03]}><boxGeometry args={[2.5, 1.05, 0.1]} /><meshStandardMaterial color="#1a1f2b" transparent opacity={k} /></mesh>
+      {[-0.8, 0, 0.8].map((wx, i) => (
+        <mesh key={i} position={[wx, -0.9, 0.03]}><planeGeometry args={[0.62, 0.7]} /><meshBasicMaterial color={s.col} transparent opacity={(0.07 + 0.8 * b * (0.8 + 0.2 * rnd(i + s.x * 3))) * k} side={side} /></mesh>
       ))}
     </group>
   );
 };
+const Scene: React.FC<{t: number}> = ({t}) => {
+  const a = (-5 + 10 * (t / 3.5)) * Math.PI / 180;      // orbit -5..+5 deg = 10 deg total
+  const R = 14.2, T = new THREE.Vector3(0, 2.35, -2.2);
+  const cam = useThree((st) => st.camera);
+  cam.position.set(T.x + R * Math.sin(a), 4.3, T.z + (R - 0.6 * (t / 3.5)) * Math.cos(a));
+  cam.lookAt(T);
+  cam.updateMatrixWorld();
+  const lv = SIGNS.map((s) => level(t, s.on, s.off));
+  return (
+    <>
+      <ambientLight intensity={0.5} />
+      <directionalLight position={[3, 5, 6]} intensity={0.7} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -2]}><planeGeometry args={[40, 40]} /><meshStandardMaterial color="#0b0e15" roughness={0.35} metalness={0.5} /></mesh>
+      {SIGNS.map((s, i) => (
+        <React.Fragment key={i}>
+          <Sign s={s} b={lv[i]} />
+          <group scale={[1, -1, 1]} position={[0, 0.02, 0]}><Sign s={s} b={lv[i]} refl /></group>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[s.x, 0.03, s.z + 0.8]}><planeGeometry args={[5, 3.4]} /><meshBasicMaterial map={halo} color={s.col} transparent opacity={0.55 * lv[i]} depthWrite={false} blending={THREE.AdditiveBlending} /></mesh>
+        </React.Fragment>
+      ))}
+    </>
+  );
+};
 export const Street3D: React.FC = () => {
   const f = useCurrentFrame(); const {fps} = useVideoConfig(); const t = f / fps;
-  const camZ = 9.4 - 1.4 * (t / 3.5);
   const lit = SIGNS.reduce((a, s) => a + level(t, s.on, s.off), 0) / SIGNS.length;
   return (
-    <Wrap bg={`radial-gradient(ellipse at 50% 50%, rgba(60,70,120,${0.15 + 0.4 * lit}) 0%, rgba(8,10,16,0) 65%), #07090e`}>
-      <ThreeCanvas width={1080} height={1920} camera={{fov: 50, position: [0, 3.2, camZ], near: 0.1, far: 60}} onCreated={({camera}) => camera.lookAt(0, 3.4, -8)} style={{position: "absolute", inset: 0}}>
-        <ambientLight intensity={0.6} />
-        <directionalLight position={[3, 5, 6]} intensity={0.8} />
-        <fog attach="fog" args={["#07090e", 8, 24]} />
-        {SIGNS.map((s, i) => <Sign key={i} s={s} b={level(t, s.on, s.off)} />)}
+    <Wrap bg={`radial-gradient(ellipse at 50% 50%, rgba(60,70,120,${0.12 + 0.4 * lit}) 0%, rgba(8,10,16,0) 65%), #07090e`}>
+      <ThreeCanvas width={1080} height={1920} camera={{fov: 50, near: 0.1, far: 80}} style={{position: "absolute", inset: 0}}>
+        <Scene t={t} />
       </ThreeCanvas>
+    </Wrap>
+  );
+};
+
+// ---------------------------------------------------------------- 5. trade bars
+export const Trade81: React.FC = () => {
+  const f = useCurrentFrame(); const {fps} = useVideoConfig(); const t = f / fps;
+  const head = E(t, 0.0);
+  const rows = [
+    {n: "ТОРГОВЛЯ", v: 16.7, top: true, at: 0.3},
+    {n: "ОБРАЗОВАНИЕ", v: 13.2, top: false, at: 0.55},
+    {n: "ПРОМЫШЛЕННОСТЬ", v: 12.4, top: false, at: 0.8},
+  ];
+  const badge = spring({frame: f - 1.35 * fps, fps, config: {damping: 8, stiffness: 190}});
+  const cap = E(t, 1.5);
+  return (
+    <Wrap>
+      <div style={{position: "absolute", left: 0, right: 0, top: 575, textAlign: "center", opacity: head, transform: `translateY(${(1 - head) * -30}px)`}}>
+        <span style={{display: "inline-block", background: YEL, color: "#111", fontWeight: 900, fontSize: 50, padding: "8px 34px", borderRadius: 18}}>КТО КОРМИТ БОЛЬШЕ ВСЕХ</span>
+      </div>
+      {rows.map((r, i) => {
+        const g = ease(Math.min(1, Math.max(0, (t - r.at) / 0.8)));
+        const W = 900 * (r.v / 16.7) * g;
+        const vv = (r.v * g).toFixed(1).replace(".", ",");
+        return (
+          <div key={i} style={{position: "absolute", left: 90, top: 745 + i * 185, width: 900, height: 150}}>
+            <div style={{width: W, height: 150, borderRadius: 26, background: r.top ? YEL : "#2c3650", overflow: "hidden", display: "flex", alignItems: "center", paddingLeft: 30, boxShadow: r.top && g > 0.9 ? "0 0 50px rgba(242,226,125,.45)" : "none"}}>
+              <span style={{whiteSpace: "nowrap", fontWeight: 900, fontSize: r.top ? 54 : 38, color: r.top ? "#111" : "#fff"}}>{r.n} {vv} %</span>
+            </div>
+            {r.top && (
+              <div style={{position: "absolute", right: -6, top: -52, transform: `scale(${Math.max(0, badge)}) rotate(${(1 - Math.min(1, badge)) * -20}deg)`, display: "flex", alignItems: "center", gap: 6}}>
+                <svg width="74" height="60" viewBox="0 0 74 60"><path d="M6 52 L10 14 L26 30 L37 6 L48 30 L64 14 L68 52 Z" fill={RED} stroke="#fff" strokeWidth="3" strokeLinejoin="round" /></svg>
+                <span style={{background: RED, color: "#fff", fontWeight: 900, fontSize: 52, padding: "2px 22px", borderRadius: 16}}>№1</span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div style={{position: "absolute", left: 0, right: 0, top: 1325, textAlign: "center", color: "#fff", fontWeight: 800, fontSize: 44, opacity: cap, transform: `translateY(${(1 - cap) * 24}px)`}}>доля всех работающих, 2025</div>
     </Wrap>
   );
 };
