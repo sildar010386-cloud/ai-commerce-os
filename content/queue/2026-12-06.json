@@ -1,80 +1,94 @@
 [
- {
-  "time": "15:20",
-  "kind": "thread",
-  "code": "T-304",
-  "title": "Под одним моим видео больше ста комментариев. Чаще всего — одно слово: «наживает",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "15:20",
-  "url": "https://www.threads.com/@ildar.s6/post/Dgmnl45m-5o"
- },
- {
-  "time": "17:30",
-  "kind": "thread",
-  "code": "T-305",
-  "title": "«Закройтесь все, от вас, предпринимателей, никакой пользы», — написали мне под в",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "17:30",
-  "url": "https://www.threads.com/@ildar.s6/post/Dgm3GT4kdCY"
- },
- {
-  "time": "19:30",
-  "kind": "thread",
-  "code": "T-306",
-  "title": "Китайские фабрики говорят прямо: «За эту цену — вот такое качество. Доплатите — ",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "19:30",
-  "url": "https://www.threads.com/@ildar.s6/post/DgnE1ufIL6r"
- },
- {
-  "time": "20:30",
-  "kind": "thread",
-  "code": "T-307",
-  "title": "Если заказываете напрямую с китайских сайтов — запомните одну вещь.",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "20:30",
-  "url": "https://www.threads.com/@ildar.s6/post/DgnLsgZFfMK"
- },
- {
-  "time": "22:00",
-  "kind": "thread",
-  "code": "T-308",
-  "title": "Мне прислали картинку: «Китай ≈ 755 ₸, Казахстан — 4 300 ₸». И вопрос: «Так може",
-  "type": "личный бренд",
-  "approved": true,
-  "done": "22:00",
-  "url": "https://www.threads.com/@ildar.s6/post/DgnWC21GvaC"
- },
- {
-  "time": "16:11",
-  "kind": "reel",
-  "code": "REEL-81",
-  "title": "Если бы закрылись все предприниматели",
-  "type": "личный бренд",
-  "approved": true,
-  "trial": "manual",
-  "note": "одобрено владельцем 06.12, опубликовано вручную из сессии (publish.sh)",
-  "url": "https://www.instagram.com/reel/DgmtxShzg50/",
-  "media_id": "18011180505008398",
-  "published_at": "2026-12-06T11:11:07Z",
-  "done": "16:11"
- },
- {
-  "time": "19:00",
-  "kind": "reel",
-  "code": "REEL-82",
-  "title": "Если доставка с Pinduoduo «бесплатная», почему в корзине доплата",
-  "type": "личный бренд",
-  "approved": true,
-  "trial": "manual",
-  "note": "одобрено владельцем 06.12, опубликовано вручную из сессии по напоминанию (publish.sh), не через очередь",
-  "url": "https://www.instagram.com/reel/DgnBaJaI_3l/",
-  "media_id": "18123522632516893",
-  "published_at": "2026-12-06T14:02:29Z",
-  "done": "19:02"
- }
+  {
+    "time": "15:20",
+    "kind": "thread",
+    "code": "T-304",
+    "title": "Под одним моим видео больше ста комментариев. Чаще всего — одно слово: «наживает",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "15:20",
+    "url": "https://www.threads.com/@ildar.s6/post/Dgmnl45m-5o"
+  },
+  {
+    "time": "17:30",
+    "kind": "thread",
+    "code": "T-305",
+    "title": "«Закройтесь все, от вас, предпринимателей, никакой пользы», — написали мне под в",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "17:30",
+    "url": "https://www.threads.com/@ildar.s6/post/Dgm3GT4kdCY"
+  },
+  {
+    "time": "19:30",
+    "kind": "thread",
+    "code": "T-306",
+    "title": "Китайские фабрики говорят прямо: «За эту цену — вот такое качество. Доплатите — ",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "19:30",
+    "url": "https://www.threads.com/@ildar.s6/post/DgnE1ufIL6r"
+  },
+  {
+    "time": "20:30",
+    "kind": "thread",
+    "code": "T-307",
+    "title": "Если заказываете напрямую с китайских сайтов — запомните одну вещь.",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "20:30",
+    "url": "https://www.threads.com/@ildar.s6/post/DgnLsgZFfMK"
+  },
+  {
+    "time": "22:00",
+    "kind": "thread",
+    "code": "T-308",
+    "title": "Мне прислали картинку: «Китай ≈ 755 ₸, Казахстан — 4 300 ₸». И вопрос: «Так може",
+    "type": "личный бренд",
+    "approved": true,
+    "done": "22:00",
+    "url": "https://www.threads.com/@ildar.s6/post/DgnWC21GvaC"
+  },
+  {
+    "time": "16:11",
+    "kind": "reel",
+    "code": "REEL-81",
+    "title": "Если бы закрылись все предприниматели",
+    "type": "личный бренд",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 06.12, опубликовано вручную из сессии (publish.sh)",
+    "url": "https://www.instagram.com/reel/DgmtxShzg50/",
+    "media_id": "18011180505008398",
+    "published_at": "2026-12-06T11:11:07Z",
+    "done": "16:11"
+  },
+  {
+    "time": "19:00",
+    "kind": "reel",
+    "code": "REEL-82",
+    "title": "Если доставка с Pinduoduo «бесплатная», почему в корзине доплата",
+    "type": "личный бренд",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 06.12, опубликовано вручную из сессии по напоминанию (publish.sh), не через очередь",
+    "url": "https://www.instagram.com/reel/DgnBaJaI_3l/",
+    "media_id": "18123522632516893",
+    "published_at": "2026-12-06T14:02:29Z",
+    "done": "19:02"
+  },
+  {
+    "time": "01:09",
+    "kind": "reel",
+    "code": "REEL-83",
+    "title": "Если нажать эту кнопку, утюг станет отпаривателем",
+    "type": "продающий (утюг 2 в 1)",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем, опубликовано сразу из сессии (publish.sh) 07.12 01:09 Алматы, не через очередь",
+    "url": "https://www.instagram.com/reel/Dgnrbt0hlnx/",
+    "media_id": "18097486067689414",
+    "published_at": "2026-12-06T20:09:42Z",
+    "done": "01:09"
+  }
 ]
