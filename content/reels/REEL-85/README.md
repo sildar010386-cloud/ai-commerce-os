@@ -1,5 +1,7 @@
 # REEL-85 — утюг 2 в 1 (сценарий S-05), лёгкий монтаж + кружок вариант 1
 
+Статус: опубликовано 07.12.2026 20:01 Алматы — Reels https://www.instagram.com/reel/DgptAAyBthE/ (пробный, media 18133960507836160, is_shared_to_feed=false), Stories https://www.instagram.com/stories/ildar.s6/4046963949760358799, TikTok — черновик во входящих, описание в боте.
+
 Статус: на проверке у Армана, не опубликован, не закоммичен, в бот не отправлялся. `publish.sh` не запускать до одобрения владельца. `ig_reel.json` и `ig_story.json` пустые (заполнит publish.sh).
 
 - Файл: `REEL-85.mp4`, 1080x1920, H.264 + AAC, 30 fps, 19,3 с, −14,1 LUFS (пик −2,9 дБ).
