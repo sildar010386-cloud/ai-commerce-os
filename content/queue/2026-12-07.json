@@ -1,95 +1,95 @@
 [
-  {
-    "time": "16:46",
-    "kind": "thread",
-    "code": "T-309",
-    "title": "Решил: людям нужен не прилавок, а человек, который за ним стоит. В тот же день н",
-    "type": "личный бренд",
-    "approved": true,
-    "done": "16:46",
-    "url": "https://www.threads.com/@ildar.s6/post/DgpWCFPFBUf"
-  },
-  {
-    "time": "17:37",
-    "kind": "reel",
-    "code": "REEL-84",
-    "title": "Если любите гладить по 40 минут, дальше не смотрите",
-    "type": "продающий (утюг 2 в 1)",
-    "approved": true,
-    "trial": "manual",
-    "note": "одобрено владельцем, опубликовано сразу из сессии (publish.sh) 07.12 17:37 Алматы, не через очередь",
-    "url": "https://www.instagram.com/reel/Dgpca8fBzk4/",
-    "media_id": "18140899937500708",
-    "published_at": "2026-12-07T12:37:00Z",
-    "done": "17:37"
-  },
-  {
-    "time": "18:07",
-    "kind": "thread",
-    "code": "T-310",
-    "title": "Один спор в комментариях я закончил словом «Согласен».",
-    "type": "реакция на комментарии",
-    "approved": true,
-    "done": "18:07",
-    "url": "https://www.threads.com/@ildar.s6/post/Dgpf85qFFXh"
-  },
-  {
-    "time": "19:23",
-    "kind": "thread",
-    "code": "T-311",
-    "title": "В этом утюге есть кнопка. Нажал — и это уже не утюг.",
-    "type": "продающий (утюг 2 в 1)",
-    "approved": true,
-    "done": "19:23",
-    "url": "https://www.threads.com/@ildar.s6/post/DgppJjSIC9W"
-  },
-  {
-    "time": "20:00",
-    "kind": "reel",
-    "code": "REEL-85",
-    "title": "Почему пальто, костюм и шторы не нужно гладить на доске",
-    "type": "продающий (утюг 2 в 1)",
-    "approved": true,
-    "trial": "manual",
-    "note": "одобрено владельцем, опубликовано из сессии в 20:00 по его приказу (publish.sh), не через очередь CRM",
-    "url": "https://www.instagram.com/reel/DgptAAyBthE/",
-    "media_id": "18133960507836160",
-    "story": "https://www.instagram.com/stories/ildar.s6/4046963949760358799",
-    "published_at": "2026-12-07T15:01:50Z",
-    "done": "20:01"
-  },
-  {
-    "time": "20:41",
-    "kind": "thread",
-    "code": "T-312",
-    "title": "Ваши деньги лежат у меня, пока посылка едет. Работаю по 100 % предоплате.",
-    "type": "бизнес и деньги",
-    "approved": true,
-    "done": "20:41",
-    "url": "https://www.threads.com/@ildar.s6/post/DgpyUH4oJjx"
-  },
-  {
-    "time": "21:52",
-    "kind": "thread",
-    "code": "T-313",
-    "title": "Возврат за 14 дней — не моя щедрость, а закон Казахстана.",
-    "type": "продающий (утюг 2 в 1)",
-    "approved": true,
-    "fails": 2
-  },
-  {
-    "time": "22:00",
-    "kind": "reel",
-    "code": "REEL-86",
-    "title": "Как производители решили главную проблему всех, кто гладит",
-    "type": "продающий (утюг 2 в 1)",
-    "approved": true,
-    "trial": "manual",
-    "note": "одобрено владельцем, опубликовано из сессии в 22:00 по его приказу (publish.sh), не через очередь CRM",
-    "url": "https://www.instagram.com/reel/Dgp6xXZq9fw/",
-    "media_id": "18117586079264608",
-    "story": "https://www.instagram.com/stories/ildar.s6/4047024702943987366",
-    "published_at": "2026-12-07T17:02:22Z",
-    "done": "22:02"
-  }
+ {
+  "time": "16:46",
+  "kind": "thread",
+  "code": "T-309",
+  "title": "Решил: людям нужен не прилавок, а человек, который за ним стоит. В тот же день н",
+  "type": "личный бренд",
+  "approved": true,
+  "done": "16:46",
+  "url": "https://www.threads.com/@ildar.s6/post/DgpWCFPFBUf"
+ },
+ {
+  "time": "17:37",
+  "kind": "reel",
+  "code": "REEL-84",
+  "title": "Если любите гладить по 40 минут, дальше не смотрите",
+  "type": "продающий (утюг 2 в 1)",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем, опубликовано сразу из сессии (publish.sh) 07.12 17:37 Алматы, не через очередь",
+  "url": "https://www.instagram.com/reel/Dgpca8fBzk4/",
+  "media_id": "18140899937500708",
+  "published_at": "2026-12-07T12:37:00Z",
+  "done": "17:37"
+ },
+ {
+  "time": "18:07",
+  "kind": "thread",
+  "code": "T-310",
+  "title": "Один спор в комментариях я закончил словом «Согласен».",
+  "type": "реакция на комментарии",
+  "approved": true,
+  "done": "18:07",
+  "url": "https://www.threads.com/@ildar.s6/post/Dgpf85qFFXh"
+ },
+ {
+  "time": "19:23",
+  "kind": "thread",
+  "code": "T-311",
+  "title": "В этом утюге есть кнопка. Нажал — и это уже не утюг.",
+  "type": "продающий (утюг 2 в 1)",
+  "approved": true,
+  "done": "19:23",
+  "url": "https://www.threads.com/@ildar.s6/post/DgppJjSIC9W"
+ },
+ {
+  "time": "20:00",
+  "kind": "reel",
+  "code": "REEL-85",
+  "title": "Почему пальто, костюм и шторы не нужно гладить на доске",
+  "type": "продающий (утюг 2 в 1)",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем, опубликовано из сессии в 20:00 по его приказу (publish.sh), не через очередь CRM",
+  "url": "https://www.instagram.com/reel/DgptAAyBthE/",
+  "media_id": "18133960507836160",
+  "story": "https://www.instagram.com/stories/ildar.s6/4046963949760358799",
+  "published_at": "2026-12-07T15:01:50Z",
+  "done": "20:01"
+ },
+ {
+  "time": "20:41",
+  "kind": "thread",
+  "code": "T-312",
+  "title": "Ваши деньги лежат у меня, пока посылка едет. Работаю по 100 % предоплате.",
+  "type": "бизнес и деньги",
+  "approved": true,
+  "done": "20:41",
+  "url": "https://www.threads.com/@ildar.s6/post/DgpyUH4oJjx"
+ },
+ {
+  "time": "21:52",
+  "kind": "thread",
+  "code": "T-313",
+  "title": "Возврат за 14 дней — не моя щедрость, а закон Казахстана.",
+  "type": "продающий (утюг 2 в 1)",
+  "approved": true,
+  "fails": 3
+ },
+ {
+  "time": "22:00",
+  "kind": "reel",
+  "code": "REEL-86",
+  "title": "Как производители решили главную проблему всех, кто гладит",
+  "type": "продающий (утюг 2 в 1)",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем, опубликовано из сессии в 22:00 по его приказу (publish.sh), не через очередь CRM",
+  "url": "https://www.instagram.com/reel/Dgp6xXZq9fw/",
+  "media_id": "18117586079264608",
+  "story": "https://www.instagram.com/stories/ildar.s6/4047024702943987366",
+  "published_at": "2026-12-07T17:02:22Z",
+  "done": "22:02"
+ }
 ]
