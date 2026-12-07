@@ -1,5 +1,5 @@
 #!/bin/bash
-# REEL-86: NOT approved yet. Run only after the owner approves this exact reel. Reels trial first, then Stories, TikTok draft. No caption sent to the bot.
+# REEL-86: owner approved 07.12, published at 22:00 Almaty on owner order (not via the CRM queue). Reels trial first, then Stories, TikTok draft. Caption already in the bot.
 set -e
 cd /home/user/ai-commerce-os
 SHA=$(git log -1 --format=%H -- content/reels/REEL-86/REEL-86.mp4)
