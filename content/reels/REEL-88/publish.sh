@@ -1,5 +1,5 @@
 #!/bin/bash
-# REEL-88: NOT APPROVED by the owner yet (08.12). Do not run until he says "одобряю". Not sent to the bot. Order: Reels trial first, then Stories, TikTok draft; caption goes to the bot only at publish time.
+# REEL-88: owner approved 08.12, published right away on owner order. Reels direct (no trial) first, then Stories, TikTok draft; caption to the bot at publish time.
 set -e
 cd /home/user/ai-commerce-os
 SHA=$(git log -1 --format=%H -- content/reels/REEL-88/REEL-88.mp4)
