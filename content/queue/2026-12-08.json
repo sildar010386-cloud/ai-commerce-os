@@ -1,0 +1,17 @@
+[
+  {
+    "time": "09:00",
+    "kind": "reel",
+    "code": "REEL-87",
+    "title": "Почему я «барыга», а аптека — нет",
+    "type": "личный бренд (ответ хейтерам)",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 07.12, опубликовано из сессии 08.12 в 09:00 по его приказу (publish.sh), не через очередь CRM",
+    "url": "https://www.instagram.com/reel/DgrGPVGKQ8A/",
+    "media_id": "18134242973498144",
+    "story": "https://www.instagram.com/stories/ildar.s6/4047357055668843432",
+    "published_at": "2026-12-08T04:01:51Z",
+    "done": "09:01"
+  }
+]
