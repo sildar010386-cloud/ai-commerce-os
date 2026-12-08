@@ -1359,7 +1359,26 @@ function bubbleHTML(m) {
   var st = m.direction === 'out' ? (OUT_STATUS[m.status] || '') : '';
   return '<div class="msg ' + (m.direction === 'out' ? 'out' : 'in') + '"><div class="bub' + (m.status === 'failed' && m.direction === 'out' ? ' mfail' : '') + '">' + body +
     '<div class="mmeta">' + esc(fmtDate(m.ts)) + (m.fromApp ? ' · с телефона' : '') + (m.status === 'failed' && m.direction === 'out' ? '<b class="neg">' + st + '</b>' : st) + '</div>' +
+    (m.direction === 'out' && m.status === 'failed' ? failedHTML(m) : '') +
     (m.direction === 'in' && m.type === 'text' && m.body ? msgActionsHTML(m) : '') + '</div></div>';
+}
+// Under a failed outgoing bubble: the reason and a resend button.
+function failedHTML(m) {
+  return '<div class="mferr">Не отправлено' + (m.error ? ': ' + esc(m.error) : '') + '</div>' +
+    '<div class="mact"><button type="button" data-act="msg-retry" data-mid="' + esc(m.id) + '">Повторить отправку</button></div>';
+}
+async function chatRetry(btn) {
+  var C = S.chat, id = C.openId, mid = btn.dataset.mid;
+  if (id == null || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    var d = await api('POST', '/api/chats/' + id + '/messages/' + mid + '/retry', {});
+    if (d && d.warning) toast(d.warning, 'ok');
+    await chatsRefreshThread();
+  } catch (e) {
+    toast(e.message, 'err');
+    btn.disabled = false;
+  }
 }
 // Small «→ ФИО / → Город / → Адрес» buttons under an incoming text message: copy it (or the part the extractor recognises) into the chat's order.
 function msgActionsHTML(m) {
@@ -2176,6 +2195,7 @@ var ACTIONS = {
   },
   'chat-older': function () { chatOlder(); },
   'chat-order': function () { chatMakeOrder(); },
+  'msg-retry': function (t) { chatRetry(t); },
   'msg-to': function (t) { chatMessageToOrder(t.dataset.mid, t.dataset.f); },
   'chat-order-open': function (t) { chatOpenOrder(t.dataset.id); },
   'wan-add': async function () {

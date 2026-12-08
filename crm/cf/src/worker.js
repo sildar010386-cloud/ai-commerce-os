@@ -1952,11 +1952,23 @@ function chatOut(r) {
     historyDone: !!r.history_done
   };
 }
+// Technical connector errors -> short Russian text for the owner (the original stays in parentheses). Russian texts pass through.
+function outboxErrorText(raw) {
+  const e = String(raw == null ? '' : raw).trim();
+  if (!e) return '';
+  if (/[\u0400-\u04FF]/.test(e)) return e;
+  if (/not connected/i.test(e)) return `Сервер WhatsApp был не подключён к WhatsApp (${e})`;
+  if (/empty text/i.test(e)) return `Пустое сообщение (${e})`;
+  if (/timed?[ -]?out|timeout/i.test(e)) return `WhatsApp не ответил вовремя (${e})`;
+  return e;
+}
 function messageOut(r) {
-  return {
+  const out = {
     id: r.id, direction: r.direction, type: r.type, body: r.body, caption: r.caption, hasMedia: !!(r.media_id || r.media_url || r.media_ref), mime: r.media_mime,
     status: r.status, fromApp: !!r.from_app, ts: r.ts
   };
+  if (r.direction === 'out' && r.status === 'failed') out.error = outboxErrorText(r.out_error);
+  return out;
 }
 
 const CHAT_SELECT =
@@ -2056,6 +2068,37 @@ async function queueOutgoing(env, user, c, num, conn, { type, text, mediaRef, mi
     auditStmt(env, user.email, 'chat-send', null, null, `chat#${c.id}${type === 'text' ? '' : ' ' + type}`)
   ]);
   const row = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(res[0].meta.last_row_id).first();
+  const seen = Date.parse(conn.last_seen_at || '');
+  const warning = !seen || Date.now() - seen > CONNECTOR_STALE_MS ? 'Сервер WhatsApp не на связи — сообщение уйдёт, когда он появится' : '';
+  return json({ ok: true, message: row ? messageOut(row) : null, warning });
+}
+
+// Re-queue an outgoing message that failed (QR connector only): a new outbox row, the bubble shows as just sent.
+async function retryChatMessage(env, user, idStr, midStr) {
+  const c = await loadChat(env, idStr);
+  const mid = parseInt(midStr, 10);
+  const msg = mid > 0 ? await env.DB.prepare('SELECT * FROM messages WHERE id = ? AND contact_id = ?').bind(mid, c.id).first() : null;
+  if (!msg) fail(404, 'Сообщение не найдено');
+  if (msg.direction !== 'out' || msg.status !== 'failed') fail(400, 'Повторить можно только сообщение с ошибкой отправки');
+  const last = await env.DB.prepare('SELECT * FROM outbox WHERE message_id = ? ORDER BY id DESC LIMIT 1').bind(msg.id).first();
+  if (!last || last.type === 'history') fail(400, 'Это сообщение нельзя отправить повторно');
+  const num = await chatNumber(env, c);
+  const conn = await boundConnector(env, num);
+  if (!conn) fail(503, 'Номер не подключён');
+  const ts = nowIso();
+  // Claim the failed message first: a double click queues it once.
+  const upd = await env.DB.prepare("UPDATE messages SET status = 'queued', ts = ?, number_id = ? WHERE id = ? AND status = 'failed'").bind(ts, num.id, msg.id).run();
+  if (!upd.meta.changes) fail(409, 'Сообщение уже отправляется');
+  const preview = previewOf({ type: msg.type, body: msg.type === 'text' ? msg.body : '', caption: msg.type === 'image' ? msg.caption : '' }, 'out');
+  await env.DB.batch([
+    env.DB.prepare(
+      'INSERT INTO outbox (contact_id, message_id, number_id, to_ext, type, text, media_ref, status, attempts, created_at, updated_at, seconds, waveform) ' +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)"
+    ).bind(c.id, msg.id, num.id, c.ext_id, last.type, last.text || '', last.media_ref || '', ts, ts, last.seconds || 0, last.waveform || ''),
+    env.DB.prepare('UPDATE contacts SET last_message_at = ?, last_preview = ?, updated_at = ? WHERE id = ?').bind(ts, preview, ts, c.id),
+    auditStmt(env, user.email, 'chat-retry', null, null, `chat#${c.id} msg#${msg.id}`)
+  ]);
+  const row = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(msg.id).first();
   const seen = Date.parse(conn.last_seen_at || '');
   const warning = !seen || Date.now() - seen > CONNECTOR_STALE_MS ? 'Сервер WhatsApp не на связи — сообщение уйдёт, когда он появится' : '';
   return json({ ok: true, message: row ? messageOut(row) : null, warning });
@@ -2288,7 +2331,7 @@ async function listChats(env, url) {
 
 async function openChat(env, idStr) {
   const c = await loadChat(env, idStr);
-  const { results } = await env.DB.prepare('SELECT * FROM messages WHERE contact_id = ? ORDER BY ts DESC, id DESC LIMIT 500').bind(c.id).all();
+  const { results } = await env.DB.prepare('SELECT m.*, (SELECT o.error FROM outbox o WHERE o.message_id = m.id ORDER BY o.id DESC LIMIT 1) AS out_error FROM messages m WHERE m.contact_id = ? ORDER BY m.ts DESC, m.id DESC LIMIT 500').bind(c.id).all();
   if (c.unread) await env.DB.prepare('UPDATE contacts SET unread = 0 WHERE id = ?').bind(c.id).run();
   c.unread = 0;
   // A short thread (fewer than 30 messages) asks the phone for older ones by itself, once in 10 min per chat.
@@ -2581,6 +2624,7 @@ async function inboxApi(req, env, url, user) {
   if ((mt = p.match(/^\/api\/chats\/(\d+)$/)) && m === 'GET') return openChat(env, mt[1]);
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/older$/)) && m === 'POST') return olderMessages(env, mt[1]);
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/send$/)) && m === 'POST') return sendChatMessage(env, user, mt[1], await readJson(req));
+  if ((mt = p.match(/^\/api\/chats\/(\d+)\/messages\/(\d+)\/retry$/)) && m === 'POST') return retryChatMessage(env, user, mt[1], mt[2]);
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/source$/)) && m === 'POST') return setChatSource(env, user, mt[1], await readJson(req));
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/order$/)) && m === 'POST') return orderFromChat(env, user, mt[1]);
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/voice$/)) && m === 'POST') return sendChatFile(env, user, mt[1], await readJson(req, MAX_FILE_JSON), 'voice');
