@@ -1,5 +1,5 @@
 #!/bin/bash
-# REEL-87: НЕ ОДОБРЕН владельцем (07.12). Не запускать без явного «одобряю» на этот ролик. Без отправки в бот.
+# REEL-87: owner approved 07.12, published 08.12 09:00 Almaty on owner order (not via the CRM queue). Caption goes to the bot at publish time.
 set -e
 cd /home/user/ai-commerce-os
 SHA=$(git log -1 --format=%H -- content/reels/REEL-87/REEL-87.mp4)
