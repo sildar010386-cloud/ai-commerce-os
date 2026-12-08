@@ -565,6 +565,50 @@ test('lid: the outbox item flag and the known lid set decide the @lid address; a
   assert.deepEqual(t.sockets[0].sent.map((x) => x.jid), ['88888888888888@lid', PHA + '@s.whatsapp.net']);
 });
 
+test('outbox: bad-request on the phone JID is retried once with the @lid JID (item.lidAlt or the lidPn map); otherwise the error says why', async () => {
+  const rejecting = (errs) => (t) => {
+    const s = t.sockets[0];
+    s.sendMessage = async (jid, content) => {
+      s.sent.push({ jid, content });
+      if (jid.endsWith('@s.whatsapp.net')) throw new Error(errs || 'bad-request');
+      return { key: { id: 'LID' + s.sent.length, fromMe: true, remoteJid: jid } };
+    };
+  };
+  // via item.lidAlt
+  let t = setup(); await open(t); rejecting()(t);
+  t.setOutbox({ items: [{ id: 1, to: PHA, lidAlt: '99900011122233', type: 'text', text: 'a' }], command: null });
+  await t.bridge.pollOnce();
+  assert.deepEqual(t.sockets[0].sent.map((x) => x.jid), [PHA + '@s.whatsapp.net', '99900011122233@lid']);
+  assert.deepEqual(t.sockets[0].sent[1].content, { text: 'a' });
+  assert.deepEqual([t.calls.ack.at(-1).ok, t.calls.ack.at(-1).extMsgId], [true, 'LID2']);
+  // via the connector's own lidPn map
+  t = setup(); await open(t); rejecting()(t);
+  t.sockets[0].ev.emit('contacts.upsert', [{ id: '41111111111111@lid', phoneNumber: '+' + PHA }]);
+  for (let i = 0; i < 10; i++) await tick();
+  t.setOutbox({ items: [{ id: 2, to: PHA, type: 'text', text: 'b' }], command: null });
+  await t.bridge.pollOnce();
+  assert.deepEqual(t.sockets[0].sent.map((x) => x.jid), [PHA + '@s.whatsapp.net', '41111111111111@lid']);
+  assert.equal(t.calls.ack.at(-1).ok, true);
+  // no lid known
+  t = setup(); await open(t); rejecting()(t);
+  t.setOutbox({ items: [{ id: 3, to: PHA, type: 'text', text: 'c' }], command: null });
+  await t.bridge.pollOnce();
+  assert.equal(t.sockets[0].sent.length, 1);
+  assert.deepEqual([t.calls.ack.at(-1).ok, t.calls.ack.at(-1).error], [false, 'bad-request (no lid known)']);
+  // the retry fails too
+  t = setup(); await open(t);
+  t.sockets[0].sendMessage = async () => { throw new Error('bad-request'); };
+  t.setOutbox({ items: [{ id: 4, to: PHA, lidAlt: '99900011122233', type: 'text', text: 'd' }], command: null });
+  await t.bridge.pollOnce();
+  assert.equal(t.calls.ack.at(-1).error, 'bad-request; lid: bad-request');
+  // other errors are not retried and keep their text
+  t = setup(); await open(t); rejecting('connection closed')(t);
+  t.setOutbox({ items: [{ id: 5, to: PHA, lidAlt: '99900011122233', type: 'text', text: 'e' }], command: null });
+  await t.bridge.pollOnce();
+  assert.equal(t.sockets[0].sent.length, 1);
+  assert.equal(t.calls.ack.at(-1).error, 'connection closed');
+});
+
 test('lid: contacts.upsert with phoneNumber / jid fields and chats.phoneNumberShare teach pairs', async () => {
   const t = setup();
   await open(t);

@@ -326,6 +326,26 @@ test('failed ack marks the message failed; "not connected" is retried; stale cla
   assert.equal(msgs.find((x) => x.body === 'stale me').status, 'failed');
 });
 
+test('outbox item of a phone contact carries lidAlt when wa_alias knows the phone; bad-request is explained in Russian', { skip }, async () => {
+  await quiet();
+  const phone = (await db.prepare('SELECT phone FROM contacts WHERE id = ?').bind(chatId).first()).phone;
+  await admin('POST', `/api/chats/${chatId}/send`, { text: 'no alias yet' });
+  let o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.items.length, 1);
+  assert.equal(o.items[0].lidAlt, undefined);
+  await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: true, extMsgId: 'LA0' });
+  assert.equal((await conn('POST', '/api/connector/events', { events: [{ kind: 'alias', numberPhone: '77011112233', lid: '55500011122233', phone }] })).status, 200);
+  await admin('POST', `/api/chats/${chatId}/send`, { text: 'with alias' });
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.items.length, 1);
+  assert.equal(o.items[0].lidAlt, '55500011122233');
+  assert.equal(o.items[0].lid, undefined);
+  await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: false, error: 'bad-request' });
+  const m = (await j(await admin('GET', '/api/chats/' + chatId))).messages.find((x) => x.body === 'with alias');
+  assert.equal(m.status, 'failed');
+  assert.equal(m.error, 'WhatsApp отклонил отправку на этот номер (bad-request)');
+});
+
 test('connector offline for > 2 min: still queued, with the Russian warning', { skip }, async () => {
   await db.prepare('UPDATE connector SET last_seen_at = ? WHERE id = 1').bind(new Date(Date.now() - 5 * 60 * 1000).toISOString()).run();
   const d = await j(await admin('POST', `/api/chats/${chatId}/send`, { text: 'offline' }));

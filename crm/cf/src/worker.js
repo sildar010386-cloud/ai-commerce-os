@@ -1958,6 +1958,7 @@ function outboxErrorText(raw) {
   if (!e) return '';
   if (/[\u0400-\u04FF]/.test(e)) return e;
   if (/not connected/i.test(e)) return `Сервер WhatsApp был не подключён к WhatsApp (${e})`;
+  if (/bad-request/i.test(e)) return `WhatsApp отклонил отправку на этот номер (${e})`;
   if (/empty text/i.test(e)) return `Пустое сообщение (${e})`;
   if (/timed?[ -]?out|timeout/i.test(e)) return `WhatsApp не ответил вовремя (${e})`;
   return e;
@@ -2833,10 +2834,24 @@ async function connectorOutbox(env, url) {
     const lr = await env.DB.prepare(`SELECT id FROM contacts WHERE id_kind = 'lid' AND id IN (${cids.map(() => '?').join(',')})`).bind(...cids).all();
     for (const r of lr.results || []) lidIds.add(r.id);
   }
+  // Fallback for phone JIDs WhatsApp rejects with bad-request: the connector retries with the known lid of the phone.
+  const lidByPhone = new Map();
+  const phones = [...new Set((results || []).filter((r) => r.type !== 'history' && !lidIds.has(r.contact_id)).map((r) => String(r.to_ext || '').replace(/\D/g, '')).filter((p) => /^\d{7,15}$/.test(p)))];
+  if (phones.length) {
+    const ar = await env.DB.prepare(`SELECT lid, phone FROM wa_alias WHERE phone IN (${phones.map(() => '?').join(',')})`).bind(...phones).all();
+    for (const a of ar.results || []) {
+      const cur = lidByPhone.get(a.phone);
+      if (!cur || String(a.lid) > cur) lidByPhone.set(a.phone, String(a.lid));
+    }
+  }
   const items = (results || []).sort((a, b) => a.id - b.id)
-    .map((r) => r.type === 'history'
-      ? Object.assign({ id: r.id, to: r.to_ext, type: 'history' }, historyPayload(r.text))
-      : Object.assign({ id: r.id, to: r.to_ext, type: r.type, text: r.text, mediaRef: r.media_ref, seconds: r.seconds || 0, waveform: r.waveform || '' }, lidIds.has(r.contact_id) ? { lid: true } : {}));
+    .map((r) => {
+      if (r.type === 'history') return Object.assign({ id: r.id, to: r.to_ext, type: 'history' }, historyPayload(r.text));
+      const item = Object.assign({ id: r.id, to: r.to_ext, type: r.type, text: r.text, mediaRef: r.media_ref, seconds: r.seconds || 0, waveform: r.waveform || '' }, lidIds.has(r.contact_id) ? { lid: true } : {});
+      const alt = lidIds.has(r.contact_id) ? null : lidByPhone.get(String(r.to_ext || '').replace(/\D/g, ''));
+      if (alt) item.lidAlt = alt;
+      return item;
+    });
   return json({ items, command: null });
 }
 

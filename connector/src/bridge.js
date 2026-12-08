@@ -576,7 +576,27 @@ export function createBridge({
       // is applied by patchMessageBeforeSending in index.js right before the message is encrypted.
       voiceHint.current = wave && content.ptt ? wave : null;
       let res;
-      try { res = await sock.sendMessage(jidFor(to, item), content); } finally { voiceHint.current = null; }
+      const jid = jidFor(to, item);
+      try {
+        try { res = await sock.sendMessage(jid, content); } finally { voiceHint.current = null; }
+      } catch (e1) {
+        // After WhatsApp's LID migration some users reject the phone JID; their @lid JID still works.
+        const m1 = String(e1 && e1.message ? e1.message : e1);
+        if (!jid.endsWith('@s.whatsapp.net') || !/bad-request|not-acceptable|item-not-found|forbidden/i.test(m1)) throw e1;
+        let lid = String(item.lidAlt || '').replace(/\D/g, '');
+        if (!/^\d{5,20}$/.test(lid)) {
+          lid = '';
+          for (const [k, v] of lidPn) if (v === to) lid = k;
+        }
+        if (!lid) throw new Error(`${m1} (no lid known)`);
+        try {
+          voiceHint.current = wave && content.ptt ? wave : null;
+          try { res = await sock.sendMessage(`${lid}@lid`, content); } finally { voiceHint.current = null; }
+        } catch (e2) {
+          throw new Error(`${m1}; lid: ${String(e2 && e2.message ? e2.message : e2)}`);
+        }
+        info('sent to lid after bad-request');
+      }
       const ext = res && res.key && res.key.id ? String(res.key.id) : '';
       if (ext) { sentIds.set(ext, Date.now()); trim(sentIds); }
       if (ext && res.message) rememberSent(ext, res.message);
