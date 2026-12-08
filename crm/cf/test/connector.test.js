@@ -305,6 +305,9 @@ test('failed ack marks the message failed; "not connected" is retried; stale cla
   let o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
   await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: false, error: 'not connected' });
   o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.items.length, 0, '"not connected" waits 30 s before the next try');
+  await db.prepare("UPDATE outbox SET updated_at = ? WHERE status = 'queued'").bind(new Date(Date.now() - 31 * 1000).toISOString()).run();
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
   assert.equal(o.items.length, 1, 'requeued after "not connected"');
   await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: false, error: 'bad recipient' });
   let msgs = (await j(await admin('GET', '/api/chats/' + chatId))).messages;

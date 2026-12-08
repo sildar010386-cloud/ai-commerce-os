@@ -2644,6 +2644,10 @@ const CONNECTOR_STATES = ['connecting', 'qr', 'open', 'closed', 'logged_out', 'b
 const OUTBOX_BATCH = 5;
 const OUTBOX_STALE_MS = 2 * 60 * 1000;      // a claimed item without an ack goes back to the queue after 2 min
 const OUTBOX_MAX_ATTEMPTS = 3;
+// 'not connected' = the connector's WhatsApp socket was reconnecting: such an item waits 30 s before the next try
+// and may be tried up to 20 times (about 10 min), so a short reconnect no longer burns all attempts in seconds.
+const OUTBOX_NC_DELAY_MS = 30 * 1000;
+const OUTBOX_NC_MAX_ATTEMPTS = 20;
 const OUTBOX_EXPIRE_MS = 6 * 3600 * 1000;   // a reply nobody picked up for 6 h is not sent any more
 const MEDIA_KEEP_DAYS = 120;
 const QR_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
@@ -2820,8 +2824,8 @@ async function connectorOutbox(env, url) {
   // Atomic claim: the UPDATE itself picks the rows, so two pollers can never get the same message.
   const { results } = await env.DB.prepare(
     "UPDATE outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?1 WHERE id IN " +
-    `(SELECT id FROM outbox WHERE status = 'queued' AND number_id = ?2 ORDER BY id LIMIT ${OUTBOX_BATCH}) RETURNING id, contact_id, to_ext, type, text, media_ref, seconds, waveform`
-  ).bind(ts, num.id).all();
+    `(SELECT id FROM outbox WHERE status = 'queued' AND number_id = ?2 AND (error NOT LIKE '%not connected%' OR updated_at < ?3) ORDER BY id LIMIT ${OUTBOX_BATCH}) RETURNING id, contact_id, to_ext, type, text, media_ref, seconds, waveform`
+  ).bind(ts, num.id, new Date(Date.now() - OUTBOX_NC_DELAY_MS).toISOString()).all();
   // A contact whose phone WhatsApp hides is addressed by its anonymous id: the connector sends to <id>@lid.
   const cids = [...new Set((results || []).map((r) => r.contact_id).filter(Boolean))];
   const lidIds = new Set();
@@ -2856,7 +2860,7 @@ async function connectorAck(env, b) {
     return json({ ok: true });
   }
   const error = String(b.error || 'Ошибка отправки').slice(0, 200);
-  if (/not connected/i.test(error) && o.attempts < OUTBOX_MAX_ATTEMPTS) {
+  if (/not connected/i.test(error) && o.attempts < OUTBOX_NC_MAX_ATTEMPTS) {
     await env.DB.prepare("UPDATE outbox SET status = 'queued', error = ?, updated_at = ? WHERE id = ?").bind(error, ts, id).run();
     return json({ ok: true, retry: true });
   }

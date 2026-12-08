@@ -77,11 +77,13 @@ test('failed outgoing message carries the translated reason; other messages have
 test('"not connected" after all attempts shows the Russian text and the original; the latest outbox row wins', { skip }, async () => {
   const r = await admin('POST', `/api/chats/${chatId}/send`, { text: 'долгий' });
   const mid = (await r.json()).message.id;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 20; i++) {
+    await db.prepare("UPDATE outbox SET updated_at = ? WHERE status = 'queued'").bind(new Date(Date.now() - 31 * 1000).toISOString()).run();
     const q = await (await conn('GET', '/api/connector/outbox?ready=1')).json();
     const item = q.items.find((x) => x.text === 'долгий');
     assert.ok(item, 'attempt ' + (i + 1));
     await conn('POST', '/api/connector/ack', { id: item.id, ok: false, error: 'not connected' });
+    if (i < 19) assert.equal((await thread(chatId)).find((x) => x.id === mid).status, 'queued', 'still queued after try ' + (i + 1));
   }
   const m = (await thread(chatId)).find((x) => x.id === mid);
   assert.equal(m.status, 'failed');
