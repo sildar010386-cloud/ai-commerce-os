@@ -1,74 +1,76 @@
 [
-  {
-    "time": "09:00",
-    "kind": "reel",
-    "code": "REEL-87",
-    "title": "Почему я «барыга», а аптека — нет",
-    "type": "личный бренд (ответ хейтерам)",
-    "approved": true,
-    "trial": "manual",
-    "note": "одобрено владельцем 07.12, опубликовано из сессии 08.12 в 09:00 по его приказу (publish.sh), не через очередь CRM",
-    "url": "https://www.instagram.com/reel/DgrGPVGKQ8A/",
-    "media_id": "18134242973498144",
-    "story": "https://www.instagram.com/stories/ildar.s6/4047357055668843432",
-    "published_at": "2026-12-08T04:01:51Z",
-    "done": "09:01"
-  },
-  {
-    "time": "14:51",
-    "kind": "thread",
-    "code": "T-318",
-    "title": "Спор, который делит семьи пополам.",
-    "type": "охват",
-    "approved": true,
-    "done": "14:51",
-    "url": "https://www.threads.com/@ildar.s6/post/DgruWCLluDC"
-  },
-  {
-    "time": "15:39",
-    "kind": "reel",
-    "code": "REEL-88",
-    "title": "Как помирить утюг и отпариватель",
-    "type": "продающий (утюг 2 в 1)",
-    "approved": true,
-    "trial": null,
-    "note": "одобрено владельцем, опубликовано сразу из сессии (publish.sh), Reels напрямую без пробного режима, не через очередь CRM",
-    "url": "https://www.instagram.com/reel/Dgrzxp4C03-/",
-    "media_id": "18000208797073033",
-    "story": "https://www.instagram.com/stories/ildar.s6/4047556720508773587",
-    "published_at": "2026-12-08T10:39:31Z",
-    "done": "15:39"
-  },
-  {
-    "time": "17:00",
-    "kind": "thread",
-    "code": "T-314",
-    "title": "Как мы, казахстанцы, пишем продавцу «Сколько?» и исчезаем.",
-    "type": "охват",
-    "approved": true
-  },
-  {
-    "time": "18:30",
-    "kind": "thread",
-    "code": "T-315",
-    "title": "Какая вещь для дома разочаровала вас сильнее всего?",
-    "type": "охват",
-    "approved": true
-  },
-  {
-    "time": "20:00",
-    "kind": "thread",
-    "code": "T-316",
-    "title": "Онлайн тапсырыс бергенде сізге не маңыздырақ?",
-    "type": "охват (каз)",
-    "approved": true
-  },
-  {
-    "time": "21:30",
-    "kind": "thread",
-    "code": "T-317",
-    "title": "Вы гладите утюгом или отпаривателем?",
-    "type": "мягкая продажа (утюг 2 в 1)",
-    "approved": true
-  }
+ {
+  "time": "09:00",
+  "kind": "reel",
+  "code": "REEL-87",
+  "title": "Почему я «барыга», а аптека — нет",
+  "type": "личный бренд (ответ хейтерам)",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 07.12, опубликовано из сессии 08.12 в 09:00 по его приказу (publish.sh), не через очередь CRM",
+  "url": "https://www.instagram.com/reel/DgrGPVGKQ8A/",
+  "media_id": "18134242973498144",
+  "story": "https://www.instagram.com/stories/ildar.s6/4047357055668843432",
+  "published_at": "2026-12-08T04:01:51Z",
+  "done": "09:01"
+ },
+ {
+  "time": "14:51",
+  "kind": "thread",
+  "code": "T-318",
+  "title": "Спор, который делит семьи пополам.",
+  "type": "охват",
+  "approved": true,
+  "done": "14:51",
+  "url": "https://www.threads.com/@ildar.s6/post/DgruWCLluDC"
+ },
+ {
+  "time": "15:39",
+  "kind": "reel",
+  "code": "REEL-88",
+  "title": "Как помирить утюг и отпариватель",
+  "type": "продающий (утюг 2 в 1)",
+  "approved": true,
+  "trial": null,
+  "note": "одобрено владельцем, опубликовано сразу из сессии (publish.sh), Reels напрямую без пробного режима, не через очередь CRM",
+  "url": "https://www.instagram.com/reel/Dgrzxp4C03-/",
+  "media_id": "18000208797073033",
+  "story": "https://www.instagram.com/stories/ildar.s6/4047556720508773587",
+  "published_at": "2026-12-08T10:39:31Z",
+  "done": "15:39"
+ },
+ {
+  "time": "17:00",
+  "kind": "thread",
+  "code": "T-314",
+  "title": "Как мы, казахстанцы, пишем продавцу «Сколько?» и исчезаем.",
+  "type": "охват",
+  "approved": true,
+  "done": "17:00",
+  "url": "https://www.threads.com/@ildar.s6/post/Dgr9Vyxm9XL"
+ },
+ {
+  "time": "18:30",
+  "kind": "thread",
+  "code": "T-315",
+  "title": "Какая вещь для дома разочаровала вас сильнее всего?",
+  "type": "охват",
+  "approved": true
+ },
+ {
+  "time": "20:00",
+  "kind": "thread",
+  "code": "T-316",
+  "title": "Онлайн тапсырыс бергенде сізге не маңыздырақ?",
+  "type": "охват (каз)",
+  "approved": true
+ },
+ {
+  "time": "21:30",
+  "kind": "thread",
+  "code": "T-317",
+  "title": "Вы гладите утюгом или отпаривателем?",
+  "type": "мягкая продажа (утюг 2 в 1)",
+  "approved": true
+ }
 ]
