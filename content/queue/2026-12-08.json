@@ -81,10 +81,17 @@
  },
  {
   "time": "22:49",
-  "platform": "instagram",
-  "type": "reel",
-  "ref": "content/reels/REEL-89",
-  "status": "done",
-  "url": "https://www.instagram.com/reel/Dgsk9TDtdOK/"
+  "kind": "reel",
+  "code": "REEL-89",
+  "title": "Почему самая нужная вещь всегда мятая (П-2)",
+  "type": "продающий",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 08.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
+  "url": "https://www.instagram.com/reel/Dgsk9TDtdOK/",
+  "media_id": "18254616520313561",
+  "story": "https://www.instagram.com/stories/ildar.s6/4047773357800983565",
+  "published_at": "2026-12-08T17:49:11Z",
+  "done": "22:49"
  }
 ]
