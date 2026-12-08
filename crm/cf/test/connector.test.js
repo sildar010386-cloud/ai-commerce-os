@@ -340,10 +340,69 @@ test('outbox item of a phone contact carries lidAlt when wa_alias knows the phon
   assert.equal(o.items.length, 1);
   assert.equal(o.items[0].lidAlt, '55500011122233');
   assert.equal(o.items[0].lid, undefined);
+  // bad-request on the phone: the CRM re-queues it to the lid (message stays queued); a second bad-request on the lid is final
+  const a1 = await j(await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: false, error: 'bad-request' }));
+  assert.equal(a1.retry, true);
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.items.length, 1);
+  assert.equal(o.items[0].to, '55500011122233');
+  assert.equal(o.items[0].lid, true);
+  assert.equal(o.items[0].lidAlt, undefined);
   await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: false, error: 'bad-request' });
   const m = (await j(await admin('GET', '/api/chats/' + chatId))).messages.find((x) => x.body === 'with alias');
   assert.equal(m.status, 'failed');
   assert.equal(m.error, 'WhatsApp отклонил отправку на этот номер (bad-request)');
+});
+
+test('bad-request on a phone: re-queued to the lid, next poll hands it out as lid, ack ok -> sent; without alias -> failed with the hidden-number note', { skip }, async () => {
+  await quiet();
+  const phone = (await db.prepare('SELECT phone FROM contacts WHERE id = ?').bind(chatId).first()).phone;
+  await db.prepare('DELETE FROM wa_alias').run();
+  // (b) no alias known
+  await admin('POST', `/api/chats/${chatId}/send`, { text: 'no lid known' });
+  let o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  const ack = await j(await conn('POST', '/api/connector/ack', { id: o.items[0].id, ok: false, error: 'bad-request' }));
+  assert.equal(ack.retry, undefined);
+  let m = (await j(await admin('GET', '/api/chats/' + chatId))).messages.find((x) => x.body === 'no lid known');
+  assert.equal(m.status, 'failed');
+  assert.equal(m.error, 'WhatsApp отклонил отправку на этот номер (bad-request; скрытый номер клиента неизвестен)');
+  assert.match((await db.prepare('SELECT error FROM outbox WHERE id = ?').bind(o.items[0].id).first()).error, /скрытый номер клиента неизвестен/);
+  // (a) alias known
+  await conn('POST', '/api/connector/events', { events: [{ kind: 'alias', numberPhone: '77011112233', lid: '55500011122233', phone }] });
+  await admin('POST', `/api/chats/${chatId}/send`, { text: 'via lid' });
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  const id = o.items[0].id;
+  assert.equal(o.items[0].to, phone);
+  const a1 = await j(await conn('POST', '/api/connector/ack', { id, ok: false, error: 'bad-request' }));
+  assert.deepEqual([a1.ok, a1.retry], [true, true]);
+  m = (await j(await admin('GET', '/api/chats/' + chatId))).messages.find((x) => x.body === 'via lid');
+  assert.equal(m.status, 'queued');
+  const row = await db.prepare('SELECT to_ext, status, error FROM outbox WHERE id = ?').bind(id).first();
+  assert.deepEqual([row.to_ext, row.status], ['55500011122233', 'queued']);
+  assert.equal(row.error, 'bad-request → повтор на скрытый номер');
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.items.length, 1);
+  assert.deepEqual([o.items[0].id, o.items[0].to, o.items[0].lid, o.items[0].lidAlt], [id, '55500011122233', true, undefined]);
+  await conn('POST', '/api/connector/ack', { id, ok: true, extMsgId: 'VL1' });
+  m = (await j(await admin('GET', '/api/chats/' + chatId))).messages.find((x) => x.body === 'via lid');
+  assert.equal(m.status, 'sent');
+});
+
+test('update command: admin endpoint sets it, the poll hands it out once', { skip }, async () => {
+  assert.equal((await admin('POST', '/api/wa-server/update', {})).status, 200);
+  assert.equal((await db.prepare('SELECT pending_command FROM connector WHERE id = 1').first()).pending_command, 'update');
+  let o = await j(await conn('GET', '/api/connector/outbox?ready=1&instance=abcd1234'));
+  assert.equal(o.command, 'update');
+  assert.deepEqual(o.items, []);
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1&instance=abcd1234'));
+  assert.equal(o.command, null);
+  assert.equal((await db.prepare('SELECT pending_command FROM connector WHERE id = 1').first()).pending_command, '');
+  // without an instance id (old connector) it is also handed out once
+  await admin('POST', '/api/wa-server/update', {});
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.command, 'update');
+  o = await j(await conn('GET', '/api/connector/outbox?ready=1'));
+  assert.equal(o.command, null);
 });
 
 test('connector offline for > 2 min: still queued, with the Russian warning', { skip }, async () => {

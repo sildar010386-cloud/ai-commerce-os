@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { RotatingLog, acquireLock, backoffMs } from '../src/supervisor.js';
+import { RotatingLog, acquireLock, backoffMs, isUpdateRequest } from '../src/supervisor.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bikas-sup-'));
 
@@ -30,4 +30,9 @@ test('single instance lock: the second one does not get the port, a freed port c
 
 test('backoff grows with fast crashes and is capped at one minute', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 9].map(backoffMs), [5000, 10000, 20000, 40000, 60000, 60000]);
+});
+
+test('isUpdateRequest recognises only the update message from the connector', () => {
+  assert.equal(isUpdateRequest({ cmd: 'update' }), true);
+  for (const m of [null, undefined, 'update', { cmd: 'stop' }, {}, 5]) assert.equal(isUpdateRequest(m), false);
 });

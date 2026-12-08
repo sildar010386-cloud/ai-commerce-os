@@ -47,6 +47,9 @@ export function acquireLock(port) {
   });
 }
 
+// The connector asks for an update over IPC when the CRM sent the 'update' command.
+export const isUpdateRequest = (m) => !!m && typeof m === 'object' && m.cmd === 'update';
+
 export function backoffMs(fastCrashes) { return Math.min(60000, 5000 * 2 ** Math.min(fastCrashes, 4)); }
 
 // What to do after the connector exited: -> { fast, wait }. Exit 98 = "another connector is running": a leftover process of ours
@@ -102,22 +105,24 @@ export async function run(env = process.env) {
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stopping = true; stopChild().then(() => process.exit(0)); });
 
   let updateExit = false;
-  const doUpdate = async () => {
-    if (!cfg.autoUpdate || updating) return;
+  // force = the owner pressed «Обновить программу сейчас»: works even with auto-update off and ignores an earlier failed try.
+  const doUpdate = async (force = false) => {
+    if ((!cfg.autoUpdate && force !== true) || updating) return;
     updating = true;
     try {
       const res = await checkAndUpdate({
-        home: cfg.home, log: (m) => log.line(m, 'update'),
+        home: cfg.home, log: (m) => log.line(m, 'update'), force: force === true,
         // the app folder is replaced: the connector must not run while this happens
         apply: async (a) => { await stopChild(); const { applyUpdate } = await import('./update.js'); return applyUpdate(a); }
       });
       if (res === 'updated') { updateExit = true; stopping = true; await stopChild(); log.line('updated: restarting'); lock.close(); process.exit(0); }
+      else if (force === true) log.line(`update on request: ${res}`, 'update');
     } catch (e) { log.line('update error: ' + e.message, 'update'); }
     finally { updating = false; }
   };
   // Not in the first minutes: right after a start the connector receives everything that came while the computer was off.
-  setTimeout(doUpdate, 10 * 60000);
-  setInterval(doUpdate, 24 * 3600 * 1000);
+  setTimeout(() => doUpdate(), 10 * 60000);
+  setInterval(() => doUpdate(), 24 * 3600 * 1000);
 
   let fast = 0;
   while (!stopping) {
@@ -127,6 +132,7 @@ export async function run(env = process.env) {
     const exitCode = await new Promise((resolve) => {
       child = spawn(process.execPath, [entry], { cwd: cfg.appDir, env: childEnv(), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
       pipe(child.stdout, 'out'); pipe(child.stderr, 'err');
+      child.on('message', (m) => { if (isUpdateRequest(m)) { log.line('update requested by the CRM', 'update'); doUpdate(true); } });
       child.on('error', (e) => { log.line('cannot start: ' + e.message); resolve(null); });
       child.on('exit', (code, sig) => { log.line(`connector exited (code ${code}, signal ${sig})`); child = null; resolve(code); });
     });

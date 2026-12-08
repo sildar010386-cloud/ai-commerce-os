@@ -117,7 +117,9 @@ const bridge = createBridge({
   downloadHistory: (n, opts) => downloadHistory(n, Object.assign({ timeout: 60000 }, opts)),   // no download may hang forever
   downloadMedia: (m, sock) => downloadMediaMessage(m, 'buffer', { options: { timeout: 60000 } }, { logger, reuploadRequest: sock.updateMediaMessage }),
   prepareVoice: (buf, mime) => prepareVoice(buf, mime, { log: logger }),
-  watchdogMs: cfg.watchdogMinutes * 60000
+  watchdogMs: cfg.watchdogMinutes * 60000,
+  // CRM command 'update': ask the supervisor (IPC) to update the code now; without a supervisor there is nothing to do.
+  onUpdate: () => { if (typeof process.send === 'function' && process.connected) process.send({ cmd: 'update' }); else appLog.info('update: no supervisor to ask'); }
 });
 
 bridgeRef.current = bridge;

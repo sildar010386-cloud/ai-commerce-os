@@ -28,7 +28,8 @@ export function createBridge({
   log = console, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), random = Math.random,
   now = Date.now, watchdogMs = 5 * 60000, watchTickMs = 15000, sleepGapMs = 60000, stuckMs = 3 * 60000,
   processingStuckMs = 3 * 60000, eventHoldMs = 45000,
-  blobWaitMs = 60000, finalPassMs = 45000
+  blobWaitMs = 60000, finalPassMs = 45000,
+  onUpdate = null          // called when the CRM sends the 'update' command (the supervisor then updates the code and restarts us)
 }) {
   let gen = 0, sock = null, state = 'connecting', ownPhone = '', ownName = '', ownLid = '';
   let lastCommandId = '';
@@ -648,6 +649,12 @@ export function createBridge({
         if (res.commandId && res.commandId === lastCommandId) { await postState({ commandId: res.commandId }); return; }
         lastCommandId = res.commandId ? String(res.commandId) : '';
         await relink(lastCommandId);
+        return;
+      }
+      if (res && res.command === 'update') {
+        // Handed out once by the CRM (Settings -> Update now). Without a hook (no supervisor) it is only logged.
+        info('update: command received');
+        try { if (onUpdate) await onUpdate(); } catch (e) { log.warn && log.warn('update hook failed: ' + short(e && e.message, 150)); }
         return;
       }
       if (!ready) return;

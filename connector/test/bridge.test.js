@@ -282,6 +282,31 @@ test('relink command: logout, wipe auth, new socket, state logged_out', async ()
   assert.equal(t.wiped(), 1);
 });
 
+test('update command: calls the update hook once, sends nothing, does not touch the session; unknown commands are ignored', async () => {
+  let updates = 0;
+  const t = setup({ onUpdate: async () => { updates++; } });
+  await open(t);
+  t.setOutbox({ items: [{ id: 1, to: '77019998877', type: 'text', text: 'не должно уйти' }], command: 'update' });
+  await t.bridge.pollOnce();
+  assert.equal(updates, 1);
+  assert.equal(t.sockets.length, 1);
+  assert.equal(t.wiped(), 0);
+  assert.equal(t.sockets[0].sent.length, 0);
+  // an unknown command (what an older connector would see for 'update') is ignored: the items of the same poll are still sent
+  t.setOutbox({ items: [{ id: 2, to: '77019998877', type: 'text', text: 'ушло' }], command: 'something-new' });
+  await t.bridge.pollOnce();
+  assert.equal(updates, 1);
+  assert.equal(t.sockets[0].sent.length, 1);
+  // a failing hook does not break polling
+  const t2 = setup({ onUpdate: async () => { throw new Error('boom'); } });
+  await open(t2);
+  t2.setOutbox({ items: [], command: 'update' });
+  await t2.bridge.pollOnce();
+  t2.setOutbox({ items: [{ id: 3, to: '77019998877', type: 'text', text: 'x' }], command: null });
+  await t2.bridge.pollOnce();
+  assert.equal(t2.sockets[0].sent.length, 1);
+});
+
 test('queue: events survive a CRM outage and are flushed in order', async () => {
   const dir = tmp();
   let up = false;

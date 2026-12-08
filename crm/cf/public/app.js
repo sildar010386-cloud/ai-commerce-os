@@ -1828,6 +1828,7 @@ function waServerInner() {
     '<div class="muted fs14">WhatsApp отдаёт список старых чатов только один раз, в момент привязки (как при входе в WhatsApp Web). Если они не появились, нажмите кнопку: программа заново привяжется к <b>тому же</b> телефону, покажет новый QR-код, а после сканирования загрузит старые чаты. Номер для ссылок /wa не меняется.</div>' +
     '<div class="row-flex"><button type="button" class="btn" data-act="ws-reload"' + (sv && sv.installed ? '' : ' disabled') + '>Загрузить старые чаты заново</button></div></div>';
   h += diagHTML(sv, S.data.diag);
+  h += '<div class="row-flex"><button type="button" class="btn" data-act="ws-update"' + (sv && sv.installed ? '' : ' disabled') + '>Обновить программу сейчас</button></div>';
   h += '<div class="row-flex"><button type="button" class="btn dng" data-act="ws-relink"' + (sv && sv.installed ? '' : ' disabled') + '>Переподключить на другой номер</button></div>';
   return h;
 }
@@ -2182,6 +2183,13 @@ var ACTIONS = {
     try {
       await api('POST', '/api/wa-server/reload-history', {});
       toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
+      await serverRefresh();
+    } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
+  },
+  'ws-update': async function () {
+    try {
+      await api('POST', '/api/wa-server/update', {});
+      toast('Команда отправлена: программа обновится в течение 1–2 минут', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
   },

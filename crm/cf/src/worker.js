@@ -1956,6 +1956,8 @@ function chatOut(r) {
 function outboxErrorText(raw) {
   const e = String(raw == null ? '' : raw).trim();
   if (!e) return '';
+  const hidden = /^(.*?)\s*\(скрытый номер клиента неизвестен\)$/.exec(e);
+  if (hidden && /bad-request/i.test(hidden[1])) return `WhatsApp отклонил отправку на этот номер (${hidden[1]}; скрытый номер клиента неизвестен)`;
   if (/[\u0400-\u04FF]/.test(e)) return e;
   if (/not connected/i.test(e)) return `Сервер WhatsApp был не подключён к WhatsApp (${e})`;
   if (/bad-request/i.test(e)) return `WhatsApp отклонил отправку на этот номер (${e})`;
@@ -2075,6 +2077,15 @@ async function queueOutgoing(env, user, c, num, conn, { type, text, mediaRef, mi
 }
 
 // Re-queue an outgoing message that failed (QR connector only): a new outbox row, the bubble shows as just sent.
+// Errors WhatsApp gives for a phone JID it will not accept (typical for clients that moved to hidden numbers, lid).
+const WA_REJECT_RE = /bad-request|not-acceptable|item-not-found|forbidden/i;
+// The newest known hidden number (lid) of a phone, '' when none.
+async function lidOfPhone(env, phone) {
+  const p = String(phone || '').replace(/\D/g, '');
+  if (!p) return '';
+  const r = await env.DB.prepare('SELECT MAX(lid) AS lid FROM wa_alias WHERE phone = ?').bind(p).first();
+  return r && r.lid ? String(r.lid) : '';
+}
 async function retryChatMessage(env, user, idStr, midStr) {
   const c = await loadChat(env, idStr);
   const mid = parseInt(midStr, 10);
@@ -2087,6 +2098,9 @@ async function retryChatMessage(env, user, idStr, midStr) {
   const conn = await boundConnector(env, num);
   if (!conn) fail(503, 'Номер не подключён');
   const ts = nowIso();
+  // WhatsApp rejected the phone number before: resend to the client's hidden number (lid) when we know it.
+  let toExt = c.ext_id;
+  if (c.id_kind !== 'lid' && WA_REJECT_RE.test(String(last.error || ''))) toExt = (await lidOfPhone(env, c.ext_id)) || toExt;
   // Claim the failed message first: a double click queues it once.
   const upd = await env.DB.prepare("UPDATE messages SET status = 'queued', ts = ?, number_id = ? WHERE id = ? AND status = 'failed'").bind(ts, num.id, msg.id).run();
   if (!upd.meta.changes) fail(409, 'Сообщение уже отправляется');
@@ -2095,7 +2109,7 @@ async function retryChatMessage(env, user, idStr, midStr) {
     env.DB.prepare(
       'INSERT INTO outbox (contact_id, message_id, number_id, to_ext, type, text, media_ref, status, attempts, created_at, updated_at, seconds, waveform) ' +
       "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)"
-    ).bind(c.id, msg.id, num.id, c.ext_id, last.type, last.text || '', last.media_ref || '', ts, ts, last.seconds || 0, last.waveform || ''),
+    ).bind(c.id, msg.id, num.id, toExt, last.type, last.text || '', last.media_ref || '', ts, ts, last.seconds || 0, last.waveform || ''),
     env.DB.prepare('UPDATE contacts SET last_message_at = ?, last_preview = ?, updated_at = ? WHERE id = ?').bind(ts, preview, ts, c.id),
     auditStmt(env, user.email, 'chat-retry', null, null, `chat#${c.id} msg#${msg.id}`)
   ]);
@@ -2792,6 +2806,11 @@ async function connectorOutbox(env, url) {
   const ts = nowIso();
   const inst = /^[A-Za-z0-9]{4,40}$/.test(url.searchParams.get('instance') || '') ? url.searchParams.get('instance') : '';
   const cur = await env.DB.prepare("SELECT pending_command, command_id, instance, last_seen_at FROM connector WHERE id = 1").first();
+  if (cur && cur.pending_command === 'update') {
+    // «Обновить программу сейчас»: handed out once (the UPDATE decides who gets it). An older connector ignores the unknown command.
+    const cmd = await env.DB.prepare("UPDATE connector SET pending_command = '' WHERE id = 1 AND pending_command = 'update'").run();
+    if (cmd.meta.changes) return json({ items: [], command: 'update' });
+  }
   if (cur && cur.pending_command === 'relink') {
     const seen = Date.parse(cur.last_seen_at || '');
     const aliveOther = !!cur.instance && !!seen && Date.now() - seen <= CONNECTOR_STALE_MS;
@@ -2834,11 +2853,20 @@ async function connectorOutbox(env, url) {
     const lr = await env.DB.prepare(`SELECT id FROM contacts WHERE id_kind = 'lid' AND id IN (${cids.map(() => '?').join(',')})`).bind(...cids).all();
     for (const r of lr.results || []) lidIds.add(r.id);
   }
-  // Fallback for phone JIDs WhatsApp rejects with bad-request: the connector retries with the known lid of the phone.
+  // Items addressed to a phone: a known lid of that phone goes along as lidAlt (new connectors retry with it); an item whose
+  // to_ext already IS a known lid (the CRM re-queued it after a bad-request) gets lid: true, which old connectors understand too.
+  const digitsTo = (r) => String(r.to_ext || '').replace(/\D/g, '');
+  const cand = (results || []).filter((r) => r.type !== 'history' && !lidIds.has(r.contact_id));
+  const toList = [...new Set(cand.map(digitsTo).filter((p) => /^\d{7,15}$/.test(p)))];
+  const knownLids = new Set();
   const lidByPhone = new Map();
-  const phones = [...new Set((results || []).filter((r) => r.type !== 'history' && !lidIds.has(r.contact_id)).map((r) => String(r.to_ext || '').replace(/\D/g, '')).filter((p) => /^\d{7,15}$/.test(p)))];
-  if (phones.length) {
-    const ar = await env.DB.prepare(`SELECT lid, phone FROM wa_alias WHERE phone IN (${phones.map(() => '?').join(',')})`).bind(...phones).all();
+  if (toList.length) {
+    const q = toList.map(() => '?').join(',');
+    const [lr, ar] = await Promise.all([
+      env.DB.prepare(`SELECT lid FROM wa_alias WHERE lid IN (${q})`).bind(...toList).all(),
+      env.DB.prepare(`SELECT lid, phone FROM wa_alias WHERE phone IN (${q})`).bind(...toList).all()
+    ]);
+    for (const a of lr.results || []) knownLids.add(String(a.lid));
     for (const a of ar.results || []) {
       const cur = lidByPhone.get(a.phone);
       if (!cur || String(a.lid) > cur) lidByPhone.set(a.phone, String(a.lid));
@@ -2848,7 +2876,10 @@ async function connectorOutbox(env, url) {
     .map((r) => {
       if (r.type === 'history') return Object.assign({ id: r.id, to: r.to_ext, type: 'history' }, historyPayload(r.text));
       const item = Object.assign({ id: r.id, to: r.to_ext, type: r.type, text: r.text, mediaRef: r.media_ref, seconds: r.seconds || 0, waveform: r.waveform || '' }, lidIds.has(r.contact_id) ? { lid: true } : {});
-      const alt = lidIds.has(r.contact_id) ? null : lidByPhone.get(String(r.to_ext || '').replace(/\D/g, ''));
+      if (item.lid) return item;
+      const d = digitsTo(r);
+      if (knownLids.has(d)) { item.lid = true; return item; }
+      const alt = lidByPhone.get(d);
       if (alt) item.lidAlt = alt;
       return item;
     });
@@ -2879,7 +2910,24 @@ async function connectorAck(env, b) {
     await env.DB.prepare("UPDATE outbox SET status = 'queued', error = ?, updated_at = ? WHERE id = ?").bind(error, ts, id).run();
     return json({ ok: true, retry: true });
   }
-  const stmts = [env.DB.prepare("UPDATE outbox SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(error, ts, id)];
+  let failError = error;
+  if (o.type !== 'history' && WA_REJECT_RE.test(error)) {
+    // WhatsApp rejects the phone JID of clients with a hidden number: send to the lid instead (the connector already does that for lid: true).
+    const to = String(o.to_ext || '').replace(/\D/g, '');
+    const [isLid, kind] = await Promise.all([
+      env.DB.prepare('SELECT 1 AS x FROM wa_alias WHERE lid = ?').bind(to).first(),
+      o.contact_id ? env.DB.prepare('SELECT id_kind FROM contacts WHERE id = ?').bind(o.contact_id).first() : null
+    ]);
+    if (!isLid && !(kind && kind.id_kind === 'lid')) {
+      const lid = await lidOfPhone(env, to);
+      if (lid && o.attempts < OUTBOX_NC_MAX_ATTEMPTS) {
+        await env.DB.prepare("UPDATE outbox SET to_ext = ?, status = 'queued', error = ?, updated_at = ? WHERE id = ?").bind(lid, `${error} → повтор на скрытый номер`.slice(0, 200), ts, id).run();
+        return json({ ok: true, retry: true });
+      }
+      if (!lid) failError = `${error} (скрытый номер клиента неизвестен)`.slice(0, 200);
+    }
+  }
+  const stmts = [env.DB.prepare("UPDATE outbox SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(failError, ts, id)];
   if (o.message_id) stmts.push(env.DB.prepare("UPDATE messages SET status = 'failed' WHERE id = ?").bind(o.message_id));
   // A failed history request is not pending any more (history_requested_at stays: the next automatic try is 10 min later).
   if (o.type === 'history') stmts.push(env.DB.prepare('UPDATE contacts SET history_answered_at = ? WHERE id = ?').bind(ts, o.contact_id));
@@ -2939,6 +2987,18 @@ async function waServerApi(req, env, url, user) {
       'Content-Disposition': 'attachment; filename="BikasWhatsApp-setup.cmd"',
       'Cache-Control': 'no-store'
     } });
+  }
+  // Remote update of the connector program: the connector asks its supervisor to update now (Windows install with a supervisor).
+  if (p === '/api/wa-server/update' && m === 'POST') {
+    const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();
+    if (!row.token_hash) fail(409, 'Сервер WhatsApp ещё не подключён: сначала создайте ключ и установите сервер.');
+    // Never overwrites a pending relink (that command is acknowledged by the connector and matters more).
+    if (row.pending_command === 'relink' || row.state === 'relinking') fail(409, 'Идёт перепривязка WhatsApp: обновление можно запустить после неё.');
+    await env.DB.batch([
+      env.DB.prepare("UPDATE connector SET pending_command = 'update' WHERE id = 1 AND pending_command = ''"),
+      auditStmt(env, user.email, 'wa-server-update', null, null, '')
+    ]);
+    return json({ ok: true });
   }
   if (p === '/api/wa-server/relink' && m === 'POST') {
     const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();

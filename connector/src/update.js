@@ -207,13 +207,13 @@ export function ensureDesktopShortcut(home, { platform = process.platform, run =
 }
 
 // -> 'none' (up to date) | 'updated' | 'failed'. A commit that failed is not retried for 24 h.
-export async function checkAndUpdate({ home, stopChild = async () => {}, fetchImpl = fetch, repo = REPO, branch = BRANCH, sleep, log = () => {}, now = Date.now, apply = applyUpdate }) {
+export async function checkAndUpdate({ home, stopChild = async () => {}, fetchImpl = fetch, repo = REPO, branch = BRANCH, sleep, log = () => {}, now = Date.now, apply = applyUpdate, force = false }) {
   let commit;
   try { commit = await latestCommit({ fetchImpl, repo, branch, sleep }); }
   catch (e) { log('update check failed: ' + e.message); return 'failed'; }
   if (commit.sha === installedVersion(home)) return 'none';
   const failFile = path.join(home, 'update.failed');
-  try {
+  if (!force) try {
     const [sha, at] = fs.readFileSync(failFile, 'utf8').trim().split(' ');
     if (sha === commit.sha && now() - Number(at) < 24 * 3600 * 1000) return 'failed';
   } catch (e) { /* no record */ }

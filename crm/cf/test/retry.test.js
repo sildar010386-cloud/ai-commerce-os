@@ -133,3 +133,21 @@ test('retry refuses non-failed and incoming messages (400), a message of another
   assert.equal((await mf.dispatchFetch(ORIGIN + `/api/chats/${chatId}/messages/${failed}/retry`, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
   assert.equal((await thread(chatId)).find((m) => m.id === failed).status, 'failed', 'untouched');
 });
+
+test('retry after a bad-request failure sends to the known hidden number (lid)', { skip }, async () => {
+  const phone = '77015554433';
+  const mid = await failedMessage('на скрытый', 'bad-request', otherChatId);   // no alias yet: failed, nothing else to try
+  assert.equal((await thread(otherChatId)).find((m) => m.id === mid).error, 'WhatsApp отклонил отправку на этот номер (bad-request; скрытый номер клиента неизвестен)');
+  assert.equal((await conn('POST', '/api/connector/events', { events: [{ kind: 'alias', numberPhone: '77011112233', lid: '66600011122233', phone }] })).status, 200);
+  const r = await admin('POST', `/api/chats/${otherChatId}/messages/${mid}/retry`, {});
+  assert.equal(r.status, 200);
+  const rows = (await db.prepare('SELECT * FROM outbox WHERE message_id = ? ORDER BY id').bind(mid).all()).results;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].to_ext, '66600011122233');
+  const q = await (await conn('GET', '/api/connector/outbox?ready=1')).json();
+  const item = q.items.find((i) => i.id === rows[1].id);
+  assert.ok(item);
+  assert.deepEqual([item.to, item.lid, item.lidAlt], ['66600011122233', true, undefined]);
+  await conn('POST', '/api/connector/ack', { id: item.id, ok: true, extMsgId: 'WA-LID-1' });
+  assert.equal((await thread(otherChatId)).find((m) => m.id === mid).status, 'sent');
+});
