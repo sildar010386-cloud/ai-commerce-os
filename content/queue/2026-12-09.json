@@ -1,63 +1,78 @@
 [
- {
-  "time": "16:20",
-  "kind": "thread",
-  "code": "T-319",
-  "title": "Как мы, казахстанцы, ждём посылку: открыли трек, закрыли, через час открыли снова.",
-  "type": "охват",
-  "approved": true,
-  "done": "16:20",
-  "url": "https://www.threads.com/@ildar.s6/post/DgudLGPFc4V"
- },
- {
-  "time": "17:40",
-  "kind": "thread",
-  "code": "T-320",
-  "title": "Заказали одежду с китайского сайта? Их размер часто на один-два меньше нашего.",
-  "type": "охват",
-  "approved": true,
-  "done": "17:40",
-  "url": "https://www.threads.com/@ildar.s6/post/DgumqOKHMqj"
- },
- {
-  "time": "19:00",
-  "kind": "thread",
-  "code": "T-321",
-  "title": "Назовите одну вещь, которую жалко выбросить, хотя она давно не нужна.",
-  "type": "охват",
-  "approved": true,
-  "done": "19:00",
-  "url": "https://www.threads.com/@ildar.s6/post/Dguv1LIEcKp"
- },
- {
-  "time": "20:20",
-  "kind": "thread",
-  "code": "T-323",
-  "title": "Базарға барасыз ба, әлде онлайн аласыз ба?",
-  "type": "охват (каз)",
-  "approved": true
- },
- {
-  "time": "21:40",
-  "kind": "thread",
-  "code": "T-322",
-  "title": "На той идёте: конверт или подарок?",
-  "type": "охват",
-  "approved": true
- },
- {
-  "time": "17:38",
-  "kind": "reel",
-  "code": "REEL-90",
-  "title": "Если вам хватает обычного утюга, посмотрите на вешалку (К-1)",
-  "type": "продающий",
-  "approved": true,
-  "trial": "manual",
-  "note": "одобрено владельцем 09.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
-  "url": "https://www.instagram.com/reel/DgumI-mtby5/",
-  "media_id": "18002809685824562",
-  "story": "https://www.instagram.com/stories/ildar.s6/4048341134517514255",
-  "published_at": "2026-12-09T12:38:03Z",
-  "done": "17:38"
- }
+  {
+    "time": "16:20",
+    "kind": "thread",
+    "code": "T-319",
+    "title": "Как мы, казахстанцы, ждём посылку: открыли трек, закрыли, через час открыли снова.",
+    "type": "охват",
+    "approved": true,
+    "done": "16:20",
+    "url": "https://www.threads.com/@ildar.s6/post/DgudLGPFc4V"
+  },
+  {
+    "time": "17:40",
+    "kind": "thread",
+    "code": "T-320",
+    "title": "Заказали одежду с китайского сайта? Их размер часто на один-два меньше нашего.",
+    "type": "охват",
+    "approved": true,
+    "done": "17:40",
+    "url": "https://www.threads.com/@ildar.s6/post/DgumqOKHMqj"
+  },
+  {
+    "time": "19:00",
+    "kind": "thread",
+    "code": "T-321",
+    "title": "Назовите одну вещь, которую жалко выбросить, хотя она давно не нужна.",
+    "type": "охват",
+    "approved": true,
+    "done": "19:00",
+    "url": "https://www.threads.com/@ildar.s6/post/Dguv1LIEcKp"
+  },
+  {
+    "time": "20:20",
+    "kind": "thread",
+    "code": "T-323",
+    "title": "Базарға барасыз ба, әлде онлайн аласыз ба?",
+    "type": "охват (каз)",
+    "approved": true
+  },
+  {
+    "time": "21:40",
+    "kind": "thread",
+    "code": "T-322",
+    "title": "На той идёте: конверт или подарок?",
+    "type": "охват",
+    "approved": true
+  },
+  {
+    "time": "17:38",
+    "kind": "reel",
+    "code": "REEL-90",
+    "title": "Если вам хватает обычного утюга, посмотрите на вешалку (К-1)",
+    "type": "продающий",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 09.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
+    "url": "https://www.instagram.com/reel/DgumI-mtby5/",
+    "media_id": "18002809685824562",
+    "story": "https://www.instagram.com/stories/ildar.s6/4048341134517514255",
+    "published_at": "2026-12-09T12:38:03Z",
+    "done": "17:38"
+  },
+  {
+    "time": "20:05",
+    "kind": "reel",
+    "code": "REEL-91",
+    "title": "Почему никто не говорит, что доска нужна не всегда (К-2)",
+    "type": "продающий",
+    "approved": true,
+    "trial": "manual",
+    "note": "одобрено владельцем 09.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
+    "url": "https://www.instagram.com/reel/Dgu3B5CogOA/",
+    "media_id": "18109038872355785",
+    "story": "https://www.instagram.com/stories/ildar.s6/4048415445790195402",
+    "published_at": "2026-12-09T15:05:42+0000",
+    "done": "20:05"
+  }
 ]
