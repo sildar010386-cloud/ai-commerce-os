@@ -40,5 +40,20 @@
   "title": "На той идёте: конверт или подарок?",
   "type": "охват",
   "approved": true
+ },
+ {
+  "time": "17:38",
+  "kind": "reel",
+  "code": "REEL-90",
+  "title": "Если вам хватает обычного утюга, посмотрите на вешалку (К-1)",
+  "type": "продающий",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 09.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
+  "url": "https://www.instagram.com/reel/DgumI-mtby5/",
+  "media_id": "18002809685824562",
+  "story": "https://www.instagram.com/stories/ildar.s6/4048341134517514255",
+  "published_at": "2026-12-09T12:38:03Z",
+  "done": "17:38"
  }
 ]
