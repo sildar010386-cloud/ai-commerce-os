@@ -1,5 +1,20 @@
 [
  {
+  "time": "09:33",
+  "kind": "reel",
+  "code": "REEL-93",
+  "title": "Если рубашка жёваная, не торопитесь в химчистку (К-6)",
+  "type": "продающий",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 10.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
+  "url": "https://www.instagram.com/reel/DgwTezPBqAs/",
+  "media_id": "17873288565660764",
+  "story": "https://www.instagram.com/stories/ildar.s6/4048822218456531910",
+  "published_at": "2026-12-10T04:33:56+0000",
+  "done": "09:33"
+ },
+ {
   "time": "10:00",
   "kind": "thread",
   "code": "T-324",
