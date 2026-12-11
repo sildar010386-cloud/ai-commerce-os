@@ -48,5 +48,20 @@
   "approved": true,
   "done": "20:40",
   "url": "https://www.threads.com/@ildar.s6/post/Dg0E7UKkc9w"
+ },
+ {
+  "time": "23:42",
+  "kind": "reel",
+  "code": "REEL-95",
+  "title": "Как гладить, если доски под рукой нет (К-8)",
+  "type": "продающий",
+  "approved": true,
+  "trial": "manual",
+  "note": "одобрено владельцем 11.12, опубликовано сразу по его приказу (publish.sh): Reels напрямую, Stories, TikTok черновик",
+  "url": "https://www.instagram.com/reel/Dg0Zc83hM4G/",
+  "media_id": "17960961021324161",
+  "story": "https://www.instagram.com/stories/ildar.s6/4049974349639965779",
+  "published_at": "2026-12-11T18:42:43+0000",
+  "done": "23:42"
  }
 ]
