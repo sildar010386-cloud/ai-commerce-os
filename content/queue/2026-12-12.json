@@ -70,6 +70,21 @@
   "url": "https://www.threads.com/@ildar.s6/post/Dg2eQkzFPPr"
  },
  {
+  "time": "20:00",
+  "kind": "reel",
+  "code": "REEL-98",
+  "title": "К-11",
+  "type": "продающий",
+  "approved": true,
+  "trial": "manual",
+  "note": "published by Arman at owner-ordered time, not via CRM",
+  "url": "https://www.instagram.com/reel/Dg2k0tkxWcp/",
+  "media_id": "18007079852808353",
+  "story": "https://www.instagram.com/stories/ildar.s6/4050587197840443017",
+  "published_at": "2026-12-12T15:00:34+0000",
+  "done": "20:00"
+ },
+ {
   "time": "21:40",
   "kind": "thread",
   "code": "T-338",
