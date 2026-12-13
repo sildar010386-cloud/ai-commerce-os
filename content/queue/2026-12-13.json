@@ -40,7 +40,9 @@
   "code": "T-341",
   "title": "Рубашка нужна через пять минут, а она мятая. Знакомо?",
   "type": "продажа",
-  "approved": true
+  "approved": true,
+  "done": "17:20",
+  "url": "https://www.threads.com/@ildar.s6/post/Dg43nglETua"
  },
  {
   "time": "19:00",
