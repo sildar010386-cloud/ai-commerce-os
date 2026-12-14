@@ -1,3 +1,6 @@
+> **START HERE (owner, 2026-12-14).** This branch is OLD. The real work and the current rules live on branch **`claude/practical-mendel-vjtsd5`**: run `git fetch origin claude/practical-mendel-vjtsd5 && git checkout claude/practical-mendel-vjtsd5`, then read its `CLAUDE.md` and `docs/director/HANDOFF.md` (top section «Состояние на 14.12»). Reply to the owner in Russian only.
+> Confidential projects are in PRIVATE repos — attach with `add_repo` (access=push) and clone to `/home/user/<repo>` when a task touches them, never say "I have no data" first: `finance-ipoteka` (finance, BCC loan, rental, car-wash sale), `bikas-legal` (legal), `bikas-target` (ads, sales agent, salon site), `bikas-music` (raw video). This repo is PUBLIC: never put personal or financial data here.
+
 # AI Commerce OS — notes for development sessions
 
 Owner-facing docs are in Russian; code, comments and commit messages are in English.
