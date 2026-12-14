@@ -14,6 +14,15 @@ Owner-facing docs are in Russian; code, comments and commit messages are in Engl
 - **Hook title style on EVERY reel (owner, 2026-11-19, main rule, from Arman Kalizharov):** red cross ❌ at the start, the hook in CAPS centred in white `#FFFFFF` (key word may be yellow `#F2E27D`), three red exclamation marks at the end (drawn red `#E53935` on video; ❗❗❗ emoji in text). Shown from frame 0 to the end. Example: «❌ ЧТО НЕЛЬЗЯ ДЕЛАТЬ С ПУХОВИКОМ ❗❗❗». Old title style is cancelled. Details: `docs/video/RULES.md`.
 - **Face filter on EVERY reel (owner, 2026-12-05, strict):** never hand the owner a reel without the face filter — without it the face looks tired and the light weak. Standard «medium» global filter, no masks, ears check 0 jumps; formula and checks in `docs/video/RULES.md`.
 
+## Confidential data (owner, 2026-12-14, strict)
+The director runs ALL owner projects; confidential documents must never fall into the wrong hands, yet every new chat must find them.
+- **This repo `ai-commerce-os` is PUBLIC** (checked 2026-12-14). Never put here: ИИН/БИН, bank accounts, contracts, loan/pledge/guarantee data, addresses, phone numbers, emails, passports, court/land papers, client data, ad accounts.
+- Where confidential things live (all private): finance, bank, mortgage, property, rental, car-wash sale → `finance-ipoteka`; legal, land, court → `bikas-legal`; ads and client data → `bikas-target`; raw media → `bikas-music` (releases).
+- New chat: when a task touches any of these topics, first `add_repo` (access=push) and clone the repo to `/home/user/<repo>`, then read its `CLAUDE.md` (top section «Состояние») and `decisions.md`/`notes/HANDOFF.md`. Never tell the owner "I don't have this data" before attaching the private repo.
+- Keep each private repo's state section current after every task, so the next chat sees it.
+- Before every commit to this public repo, grep the diff for ИИН (12 digits), `KZ` + 18 chars (IBAN), phone numbers and emails; if any are found, move the content to a private repo.
+- Files for the owner to download: copy to the scratchpad and send with SendUserFile, never via this repo.
+
 ## Map — where things live
 Full map with staff and code folders: `MAP.md`.
 - **director** → `docs/director/` (start with `docs/director/HANDOFF.md` top section «Состояние на 03.12», then `docs/director/DECISIONS.md`); rules: `docs/director/RULES.md`.
