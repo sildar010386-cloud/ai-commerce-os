@@ -8,6 +8,7 @@ Owner-facing docs are in Russian; code, comments and commit messages are in Engl
 - Russian only: see the bold owner rule above (2026-10-11).
 - Never start work without the owner's command: first say briefly what you want and what you need from him, wait for «начинай» — this covers every creation (trial videos, images, variants), even a step discussed earlier; production goes to Sonnet helpers, Opus only assigns and checks (owner 2026-10-31, repeated); Chrome tasks go to the chat, not the bot.
 - Owner rule 2026-11-11: every statement backed by a number; propose the analysis and its criteria first, get approval, run it through Sonnet helpers, answer in tables; never suggest that the owner films himself.
+- **Threads every day (owner 09.12, repeated 18.12): 5 posts = 3 reach + 2 selling, alternating; reach topics only from the niche (clothes, ironing, wrinkles, toy and guests, getting ready, curtains, school uniform). Check the 3+2 split before showing any package.**
 - Publishing: every post on every platform (Reels, TikTok, Threads posts/threads) only after the owner explicitly approves that exact post. Videos one at a time. Exception: an approved Reel is also posted to Instagram Stories right after it, without asking again. Drafts live in `content/threads/`, `content/reels/`.
 - `app/` (Telegram intake bot for a VPS) is parked: the owner did not approve a paid server. Do not deploy or extend it without explicit approval.
 - Never add paid services or servers without the owner's explicit approval (see docs/director/DECISIONS.md).
