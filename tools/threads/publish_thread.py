@@ -38,13 +38,23 @@ def parse(readme):
     return posts
 
 
+def topic_tag(readme):
+    """Optional line «Метка темы: X» above the first post -> Threads topic_tag (1-50 chars, no "." or "&")."""
+    m = re.search(r"^Метка темы: *(.+?) *$", open(readme).read().split("\n## Пост ")[0], re.M)
+    tag = m.group(1) if m else ""
+    return tag if 0 < len(tag) <= 50 and not re.search(r"[.&]", tag) else None
+
+
 def main(code, sha, parent=None, start=1):
     """start/parent resume a chain: publish posts from number `start` as replies to `parent`."""
     posts = parse(f"content/threads/{code}/README.md")
+    tag = topic_tag(f"content/threads/{code}/README.md")
     ids = [parent] if parent else []
     for images, text in posts[start - 1:]:
         urls = [RAW.format(sha=sha, code=code, name=n) for n in images]
         extra = {"reply_to_id": parent} if parent else {}
+        if tag and not parent:  # owner 2026-12-23: every post carries one topic tag
+            extra["topic_tag"] = tag
         if len(urls) > 1:
             kids = [call("POST", "me/threads", media_type="IMAGE", image_url=u, is_carousel_item="true")["id"] for u in urls]
             for k in kids:
