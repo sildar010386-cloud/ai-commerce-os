@@ -8,7 +8,7 @@ Replies are logged to content/comments/threads.jsonl.
 """
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from publish_thread import call, wait_ready  # noqa: E402
+from publish_thread import call, publish_container, wait_ready  # noqa: E402
 
 ME = "ildar.s6"  # owner renamed the account 2026-11-28
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "content", "comments", "threads.jsonl")
@@ -30,7 +30,7 @@ def reply(cid, text):
     container = call("POST", "me/threads", media_type="TEXT", text=text, reply_to_id=cid)["id"]
     wait_ready(container)
     time.sleep(5)  # publishing right after FINISHED sometimes returns "Media Not Found" (2026-10-12)
-    new_id = call("POST", "me/threads_publish", creation_id=container)["id"]
+    new_id = publish_container(container)
     link = call("GET", new_id, fields="permalink").get("permalink")
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "a") as f:

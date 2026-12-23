@@ -1,5 +1,5 @@
 """Publish an owner-approved Threads draft (content/threads/<code>/README.md) as a reply chain."""
-import json, os, re, sys, time, urllib.parse, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://graph.threads.net/v1.0"
 TOKEN = os.environ["THREADS_ACCESS_TOKEN"]
@@ -28,6 +28,21 @@ def wait_ready(cid, tries=30):
             sys.exit(f"container {cid}: {st}")
         time.sleep(3)
     sys.exit(f"container {cid} not ready")
+
+
+def publish_container(cid, tries=6):
+    """threads_publish; retries only on subcode 4279009 «media cannot be found» - Threads returns it for a few
+    seconds after FINISHED (T-374, 2026-12-23) and nothing is published in that case, so a retry is safe."""
+    data = urllib.parse.urlencode({"creation_id": cid, "access_token": TOKEN}).encode()
+    for i in range(tries):
+        try:
+            return json.load(urllib.request.urlopen(f"{API}/me/threads_publish", data=data, timeout=60))["id"]
+        except urllib.error.HTTPError as e:
+            body = e.read().decode()
+            if "4279009" not in body or i == tries - 1:
+                sys.exit(f"POST me/threads_publish: {e.code} {body[:500]}")
+            print(f"container {cid} not visible yet, retry {i + 1}", flush=True)
+            time.sleep(8)
 
 
 def parse(readme):
@@ -67,7 +82,7 @@ def main(code, sha, parent=None, start=1):
         else:
             cid = call("POST", "me/threads", media_type="TEXT", text=text, **extra)["id"]
         wait_ready(cid, 100 if urls and urls[0].endswith(".mp4") else 30)
-        new_id = call("POST", "me/threads_publish", creation_id=cid)["id"]
+        new_id = publish_container(cid)
         if parent:  # every post after the first must be a reply to the previous one
             chk = call("GET", new_id, fields="is_reply,replied_to")
             if not chk.get("is_reply") or chk.get("replied_to", {}).get("id") != parent:
