@@ -13,14 +13,14 @@ def thud(g=1):
 def click():
     t=tt(.06);return bp(rng.normal(size=len(t)),1500,7000)*np.exp(-t*110)+.4*clank(1800)[:len(t)]*0+0
 # ---- back
-b=A['back']
-add(bell(880),b,.16);add(bell(660,.9),b+9,.15)
+b=A['back'];m=lambda f:f+8*(f>54)+8*(f>71)
+add(bell(880),b,.16);add(bell(660,.9),b+m(9),.15)
 for f in range(1,16,2): add(clank(2300+90*(f%5)),b+f,.025)                                 # metal shiver
-t=tt(.4);add(bp(rng.normal(size=len(t)),2000,8500)*np.sin(np.pi*t/.4)**2*(.6+.4*np.sin(2*np.pi*17*t)),b+37,.16)  # paper
-for f in (58,63): t=tt(.06);add(np.sin(2*np.pi*1900*t)*np.exp(-t*45),b+f-1,.07)
-add(squeak(700,1500,.2),b+81,.12);add(whoosh(.2),b+84,.22);add(thud(.55),b+91,1)
-t=tt(.9);add(bp(rng.normal(size=len(t)),2500,9000)*np.minimum(1,t/.1)*np.exp(-t*3.5)*(.6+.4*np.sin(2*np.pi*9*t)),b+86,.10)   # snow
-for i,f in enumerate(range(95,111,3)): add(step(1+.1*(i%2)),b+f,.22)
+t=tt(.4);add(bp(rng.normal(size=len(t)),2000,8500)*np.sin(np.pi*t/.4)**2*(.6+.4*np.sin(2*np.pi*17*t)),b+m(37),.16)  # paper
+for f in (58,63): t=tt(.06);add(np.sin(2*np.pi*1900*t)*np.exp(-t*45),b+m(f)-1,.07)
+add(squeak(700,1500,.2),b+m(81),.12);add(whoosh(.2),b+m(84),.22);add(thud(.55),b+m(91),1)
+t=tt(.9);add(bp(rng.normal(size=len(t)),2500,9000)*np.minimum(1,t/.1)*np.exp(-t*3.5)*(.6+.4*np.sin(2*np.pi*9*t)),b+m(86),.10)   # snow
+for i,f in enumerate(range(95,111,3)): add(step(1+.1*(i%2)),b+m(f),.22)
 # ---- live
 add(clank(1800),A['two'],.14);t=tt(.04);add(bp(rng.normal(size=len(t)),1500,6000)*np.exp(-t*90),A['two'],.35)
 add(steam(P['len']['steam']/30),A['steam'],.2)
