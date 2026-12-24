@@ -14,7 +14,7 @@ S=[('back','3d',BASE+'/fr/back',110,''),
  ('two','live','15',52,"trim=0.4:2.3,setpts=PTS-STARTPTS,"+BR),
  ('steam','live','07',50,"trim=0.3:2.2,setpts=PTS-STARTPTS,"+ZM),
  ('block','live','18',34,"trim=0:1.3,setpts=PTS-STARTPTS,tpad=start_mode=clone:start_duration=0.1,"+BR),
- ('iron','live','04',46,"trim=0.3:2.5,setpts=PTS-STARTPTS,"+ZM),
+ ('iron','live','04',46,"trim=0.3:2.5,setpts=PTS-STARTPTS,"+ZM.replace('1350:2400','1512:2688')),
  ('tree','3d',BASE+'/fr/tree',76,''),
  ('cta1','live','22',40,"trim=0.2:1.8,setpts=PTS-STARTPTS,"+BR),('cta2','live','17',42,"trim=0:1.6,setpts=PTS-STARTPTS,"+BR)]
 TOUCH=13  # block: iron touches the block at this frame of the chunk

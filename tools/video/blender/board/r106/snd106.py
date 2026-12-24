@@ -35,5 +35,5 @@ add(squeak(300,520,.35),r+49,.12)
 t=tt(.7);add(sum(np.sin(2*np.pi*q*t) for q in (2600,3900,5800))*np.exp(-t*7),r+61,.03);add(clank(2600),r+61,.1)
 add(steam(1.4),A['cta1'],.15)
 n=tt(.4);ir=lp(rng.normal(size=len(n))*np.exp(-n*10),4200);ir/=np.sqrt((ir**2).sum());y=x+.18*fftconvolve(x,ir)[:len(x)]
-y=np.tanh(y*1.05)[:int(SR*P['frames']/30)];y[-4800:]*=np.linspace(1,0,4800);y*=.84/np.abs(y).max()
+rt=lp(rng.normal(size=len(y)),500);y=y+rt/np.sqrt((rt**2).mean())*.006;y=np.tanh(y*1.05)[:int(SR*P['frames']/30)];y[-4800:]*=np.linspace(1,0,4800);y*=.84/np.abs(y).max()
 w=wave.open('snd106.wav','wb');w.setnchannels(1);w.setsampwidth(2);w.setframerate(SR);w.writeframes((y*32767).astype(np.int16).tobytes())
