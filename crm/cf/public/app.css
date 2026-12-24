@@ -398,3 +398,13 @@ table.mini tr.tot td{background:var(--line2)}
 }
 @media (max-width:720px){ table.t.stack{min-width:0} table.adc td input,table.adc td select{min-width:0} }
 @media (max-width:520px){.kpi .v{font-size:23px}}
+
+/* ---------- client base and AI manager ---------- */
+.bx-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.bx-row{display:flex;gap:10px;align-items:flex-start;border-top:1px solid var(--line2);padding:10px 0}
+.bx-main{flex:1;min-width:0}
+.bx-msg{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--line2);border-radius:10px;padding:8px 10px;font-size:14px;margin:4px 0;max-width:640px}
+.bx-msg.us{margin-left:24px}
+.bx-draft{border:1px solid var(--accent);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto}
+.bx-draft.warn{border-color:var(--warn-line);background:var(--warn-bg)}
+.badge.bx-tag{background:var(--st);color:var(--st-on)}

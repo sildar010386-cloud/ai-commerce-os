@@ -8,6 +8,8 @@ import { parseWebhook, normalizeInboxEvents } from './wa.js';
 import { CLOUD_INIT_TEMPLATE } from './connector_script.js';
 import { WINDOWS_SETUP_TEMPLATE } from './connector_windows.js';
 import { fetchNbkUsd, fetchErApiUsd } from './fx.js';
+import * as clients from './clients.js';
+import * as agent from './agent.js';
 
 const GITHUB_REPO = 'sildar010386-cloud/ai-commerce-os';
 const PUBLISH_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/publish.yml`;
@@ -388,6 +390,7 @@ async function insertOrder(env, cols, actor, action, detail) {
       if (!r.meta.changes) return null; // duplicate lead
       const row = await env.DB.prepare('SELECT id, num FROM orders WHERE id = ?').bind(r.meta.last_row_id).first();
       await auditStmt(env, actor, action, row.id, row.num, detail).run();
+      try { await clients.onOrder(env, cols.phone); } catch (e) { console.error('client base: order mark failed'); }
       return row;
     } catch (e) {
       if (attempt < 3 && /UNIQUE|constraint/i.test(String(e && e.message)) && !/lead_key/.test(String(e && e.message))) continue;
@@ -1183,7 +1186,7 @@ async function adsApi(req, env, url, user) {
 }
 
 /* ---------- router ---------- */
-async function api(req, env, url) {
+async function api(req, env, url, ctx) {
   const m = req.method, p = url.pathname;
   let mt;
 
@@ -1191,7 +1194,7 @@ async function api(req, env, url) {
   if (p === '/api/hooks/whatsapp') return whatsappHook(req, env, url);
 
   // WhatsApp connector (linked device on a VM): Bearer key, no cookie and no CSRF check.
-  if (p.startsWith('/api/connector/')) return connectorApi(req, env, url);
+  if (p.startsWith('/api/connector/')) return connectorApi(req, env, url, ctx);
 
   // Machine endpoints: X-Api-Key, no cookie and no CSRF check.
   if (p === '/api/bootstrap' || p.startsWith('/api/hooks/')) {
@@ -1211,6 +1214,8 @@ async function api(req, env, url) {
     if (p === '/api/hooks/bot-stats') return botStatsHook(env, b);
     if (p === '/api/hooks/image') return imageHook(env, b);
     if (p === '/api/hooks/reply') return replyHook(env, b);
+    if (p === '/api/hooks/agent-config') return agent.configHook(env, b);
+    if (p === '/api/hooks/agent-test') return agent.testHook(env, b);
     fail(404, 'Не найдено');
   }
 
@@ -1351,6 +1356,9 @@ async function api(req, env, url) {
 
   /* advertising costs and exchange rate: admin only (managers never see ad spend) */
   if (p === '/api/fx' || p.startsWith('/api/ads/')) { requireAdmin(user); return adsApi(req, env, url, user); }
+
+  const more = (await clients.api(req, env, url, user)) || (await agent.api(req, env, url, user));
+  if (more) return more;
 
   const inbox = await inboxApi(req, env, url, user);
   if (inbox) return inbox;
@@ -1605,6 +1613,15 @@ async function processWaEvent(env, ctx, ev) {
     "wa_jid = CASE WHEN ?10 != '' THEN ?10 ELSE wa_jid END, " +
     'updated_at = ?8 WHERE id = ?9'
   ).bind(ev.profileName || '', ts, preview, ev.direction, live ? 1 : 0, live ? 1 : 0, number ? number.id : null, nowIso(), contact.id, ev.chatJid || '').run();
+  if (live && !out) await afterInbound(env, contact, msg, ts);
+}
+
+// «СТОП», replies to a sending and the AI agent. Never fails the ingest: the message is already stored.
+async function afterInbound(env, contact, msg, ts) {
+  try {
+    const { optOut } = await clients.onInbound(env, contact, msg, ts);
+    await agent.onInbound(env, contact, msg, optOut);
+  } catch (e) { console.error('inbound follow-up failed:', e && e.message ? String(e.message).slice(0, 150) : 'unknown'); }
 }
 
 async function whatsappHook(req, env, url) {
@@ -1951,7 +1968,7 @@ function chatOut(r) {
     numberConnection: r.number_connection || '',
     lastAt: r.last_message_at, lastInboundAt: r.last_inbound_at, preview: r.last_preview, unread: r.unread,
     orderId: r.order_id == null ? null : r.order_id, orderNum: r.order_num == null ? null : r.order_num, manual: !!r.source_manual,
-    historyDone: !!r.history_done
+    historyDone: !!r.history_done, agentFlag: r.agent_flag || ''
   };
 }
 // Technical connector errors -> short Russian text for the owner (the original stays in parentheses). Russian texts pass through.
@@ -1977,7 +1994,7 @@ function messageOut(r) {
 }
 
 const CHAT_SELECT =
-  'SELECT c.*, n.label AS number_label, n.phone AS number_phone, n.status AS number_status, n.connection AS number_connection, o.num AS order_num ' +
+  'SELECT c.*, n.label AS number_label, n.phone AS number_phone, n.status AS number_status, n.connection AS number_connection, o.num AS order_num, ' + agent.FLAG_SQL + ' ' +
   'FROM contacts c LEFT JOIN wa_numbers n ON n.id = c.number_id LEFT JOIN orders o ON o.id = c.order_id ';
 
 async function uniqueOr409(promise, message) {
@@ -2392,7 +2409,7 @@ async function openChat(env, idStr) {
   }
   const chat = chatOut(c);
   chat.historyPending = historyPending(c);
-  return json({ chat, messages: (results || []).reverse().map(messageOut), phones: await linkedPhones(env) });
+  return json({ chat, messages: (results || []).reverse().map(messageOut), phones: await linkedPhones(env), draft: await agent.openDraft(env, c.id) });
 }
 
 /* ----- older messages on demand (the way WhatsApp Web loads them: the phone is asked for a page before the oldest known message) ----- */
@@ -2664,7 +2681,7 @@ async function inquiries(env, url) {
     "COALESCE(SUM(CASE WHEN isnew = 1 AND traffic = 'organic' THEN 1 ELSE 0 END), 0) AS organic, " +
     "COALESCE(SUM(CASE WHEN isnew = 1 AND traffic = 'old' THEN 1 ELSE 0 END), 0) AS old, " +
     "COALESCE(SUM(CASE WHEN isnew = 0 THEN 1 ELSE 0 END), 0) AS again " +
-    "FROM (SELECT traffic, CASE WHEN first_message_at != '' AND date(first_message_at, '+5 hours') >= ?1 THEN 1 ELSE 0 END AS isnew " +
+    "FROM (SELECT traffic, CASE WHEN by_base = 0 AND first_message_at != '' AND date(first_message_at, '+5 hours') >= ?1 THEN 1 ELSE 0 END AS isnew " +
     "FROM contacts WHERE channel = 'whatsapp' AND last_inbound_at != '' AND date(last_inbound_at, '+5 hours') >= ?1 AND date(last_inbound_at, '+5 hours') <= ?2)"
   ).bind(from, to).first();
   const n = (k) => Number(r && r[k]) || 0;
@@ -2736,7 +2753,7 @@ async function connectorAuth(req, env) {
   return slot;
 }
 
-async function connectorApi(req, env, url) {
+async function connectorApi(req, env, url, ctx) {
   const p = url.pathname, m = req.method;
   const slot = await connectorAuth(req, env);
   let mt;
@@ -2744,7 +2761,11 @@ async function connectorApi(req, env, url) {
   if (p === '/api/connector/events' && m === 'POST') return connectorEvents(env, slot, await readJson(req, MAX_HOOK_BODY));
   if (p === '/api/connector/media' && m === 'POST') return connectorMediaPut(env, await readJson(req, MAX_FILE_JSON));
   if ((mt = p.match(/^\/api\/connector\/media\/([A-Za-z0-9_-]{1,64})$/)) && m === 'GET') return connectorMediaGet(env, mt[1]);
-  if (p === '/api/connector/outbox' && m === 'GET') return connectorOutbox(env, slot, url);
+  if (p === '/api/connector/outbox' && m === 'GET') {
+    // every poll also takes at most one due job of the AI agent; it runs after the answer is sent
+    try { await agent.runDue(env, ctx); } catch (e) { console.error('agent claim failed'); }
+    return connectorOutbox(env, slot, url);
+  }
   if (p === '/api/connector/ack' && m === 'POST') return connectorAck(env, await readJson(req));
   fail(404, 'Не найдено');
 }
@@ -2821,6 +2842,8 @@ async function connectorState(env, slot, b) {
   const row = await env.DB.prepare('SELECT * FROM connector WHERE id = ?').bind(slot).first();
   const ts = nowIso();
   const version = String(b.version || '').slice(0, 40);
+  // banned / unlinked: what is still queued from the client base is taken back
+  const down = st === 'banned' || st === 'logged_out';
   // Is this the phone the other slot already holds?
   const openPhone = st === 'open' && row.pending_command !== 'relink' ? digitsOf(b.phone) : '';
   const other = openPhone ? await otherSlot(env, slot) : null;
@@ -2865,6 +2888,7 @@ async function connectorState(env, slot, b) {
     }
   } else {
     await env.DB.prepare(`UPDATE connector SET state = ?1, qr_data = '', qr_at = '', version = ?2, last_seen_at = ?3, ${SET_INST} WHERE id = ${slot}`).bind(st, version, ts, null, null, null, null, null, inst).run();
+    if (down) await clients.onConnectorDown(env, row.phone);
   }
   return json({ ok: true });
 }
@@ -2925,21 +2949,26 @@ async function connectorOutbox(env, slot, url) {
   const expire = new Date(Date.now() - OUTBOX_EXPIRE_MS).toISOString();
   await env.DB.prepare("UPDATE outbox SET status = 'queued', updated_at = ? WHERE status = 'sending' AND updated_at < ? AND attempts < ?").bind(ts, stale, OUTBOX_MAX_ATTEMPTS).run();
   const dead = await env.DB.batch([
-    env.DB.prepare("UPDATE outbox SET status = 'failed', error = 'Сервер WhatsApp не подтвердил отправку', updated_at = ?1 WHERE status = 'sending' AND updated_at < ?2 AND attempts >= ?3 RETURNING message_id").bind(ts, stale, OUTBOX_MAX_ATTEMPTS),
-    env.DB.prepare("UPDATE outbox SET status = 'failed', error = 'Сервер WhatsApp не вышел на связь', updated_at = ?1 WHERE status = 'queued' AND created_at < ?2 RETURNING message_id").bind(ts, expire)
+    env.DB.prepare("UPDATE outbox SET status = 'failed', error = 'Сервер WhatsApp не подтвердил отправку', updated_at = ?1 WHERE status = 'sending' AND updated_at < ?2 AND attempts >= ?3 RETURNING id, message_id, not_before").bind(ts, stale, OUTBOX_MAX_ATTEMPTS),
+    env.DB.prepare("UPDATE outbox SET status = 'failed', error = 'Сервер WhatsApp не вышел на связь', updated_at = ?1 WHERE status = 'queued' AND created_at < ?2 RETURNING id, message_id, not_before").bind(ts, expire)
   ]);
   const ids = [];
   for (const r of dead) for (const x of (r.results || [])) if (x.message_id) ids.push(x.message_id);
   if (ids.length) await env.DB.prepare(`UPDATE messages SET status = 'failed' WHERE status = 'queued' AND id IN (${ids.map(() => '?').join(',')})`).bind(...ids).run();
+  for (const r of dead) for (const x of (r.results || []).filter((o) => o.not_before).slice(0, 5)) await clients.onOutboxDone(env, x.id, false);
   if (url.searchParams.get('ready') !== '1') return json({ items: [], command: null });
   const conn = await env.DB.prepare('SELECT phone FROM connector WHERE id = ?').bind(slot).first();   // claims only this phone's items
   const num = conn && conn.phone ? await env.DB.prepare('SELECT id FROM wa_numbers WHERE phone = ?').bind(conn.phone).first() : null;
   if (!num) return json({ items: [], command: null });
   // Atomic claim: the UPDATE itself picks the rows, so two pollers can never get the same message.
+  const CLAIMED = 'id, contact_id, to_ext, type, text, media_ref, seconds, waveform';
+  const ncBefore = new Date(Date.now() - OUTBOX_NC_DELAY_MS).toISOString();
   const { results } = await env.DB.prepare(
     "UPDATE outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?1 WHERE id IN " +
-    `(SELECT id FROM outbox WHERE status = 'queued' AND number_id = ?2 AND (error NOT LIKE '%not connected%' OR updated_at < ?3) ORDER BY id LIMIT ${OUTBOX_BATCH}) RETURNING id, contact_id, to_ext, type, text, media_ref, seconds, waveform`
-  ).bind(ts, num.id, new Date(Date.now() - OUTBOX_NC_DELAY_MS).toISOString()).all();
+    `(SELECT id FROM outbox WHERE status = 'queued' AND number_id = ?2 AND not_before = '' AND (error NOT LIKE '%not connected%' OR updated_at < ?3) ORDER BY id LIMIT ${OUTBOX_BATCH}) RETURNING ${CLAIMED}`
+  ).bind(ts, num.id, ncBefore).all();
+  // Messages of the client base (not_before set) are handed out one a minute, so chat replies never wait behind them.
+  results.push(...await clients.claimBatchItem(env, num.id, ts, CLAIMED, ncBefore));
   // A contact whose phone WhatsApp hides is addressed by its anonymous id: the connector sends to <id>@lid.
   const cids = [...new Set((results || []).map((r) => r.contact_id).filter(Boolean))];
   const lidIds = new Set();
@@ -2992,11 +3021,14 @@ async function connectorAck(env, b) {
     if (o.message_id) {
       // If the phone-echo of this message was ingested before the ack, that row already owns the id: keep it, drop ours.
       const twin = ext ? await env.DB.prepare('SELECT id FROM messages WHERE ext_msg_id = ? AND id != ?').bind(ext, o.message_id).first() : null;
+      // the echo of a message the CRM wrote by itself keeps the mark of who wrote it
+      if (twin) stmts.push(env.DB.prepare('UPDATE messages SET by_bot = MAX(by_bot, COALESCE((SELECT by_bot FROM messages WHERE id = ?2), 0)) WHERE id = ?1').bind(twin.id, o.message_id));
       if (twin) stmts.push(env.DB.prepare('UPDATE messages SET media_ref = CASE WHEN media_ref = \'\' THEN ?2 ELSE media_ref END WHERE id = ?1').bind(twin.id, o.media_ref || ''));
       if (twin) stmts.push(env.DB.prepare('DELETE FROM messages WHERE id = ?').bind(o.message_id));
       else stmts.push(env.DB.prepare("UPDATE messages SET ext_msg_id = ?, status = CASE WHEN status IN ('delivered', 'read') THEN status ELSE 'sent' END WHERE id = ?").bind(ext || null, o.message_id));
     }
     await env.DB.batch(stmts);
+    if (o.not_before) await clients.onOutboxDone(env, id, true);
     return json({ ok: true });
   }
   const error = String(b.error || 'Ошибка отправки').slice(0, 200);
@@ -3026,6 +3058,7 @@ async function connectorAck(env, b) {
   // A failed history request is not pending any more (history_requested_at stays: the next automatic try is 10 min later).
   if (o.type === 'history') stmts.push(env.DB.prepare('UPDATE contacts SET history_answered_at = ? WHERE id = ?').bind(ts, o.contact_id));
   await env.DB.batch(stmts);
+  if (o.not_before) await clients.onOutboxDone(env, id, false);
   return json({ ok: true });
 }
 
@@ -3146,6 +3179,22 @@ async function waLink(env, code, count) {
   return new Response(null, { status: 302, headers: { Location: to } });
 }
 
+/* ---------- what src/clients.js and src/agent.js borrow from this file ---------- */
+// The agent's own message in «сам» mode: only through the QR connector, marked as written by the bot.
+async function sendAsAgent(env, contactId, text) {
+  const c = await loadChat(env, String(contactId));
+  const num = await chatNumber(env, c);
+  const conn = await boundConnector(env, num);
+  if (!conn) return false;
+  const r = await (await queueOutgoing(env, { email: 'agent' }, c, num, conn, { type: 'text', text })).json();
+  if (r.message) await env.DB.prepare('UPDATE messages SET by_bot = 1 WHERE id = ?').bind(r.message.id).run();
+  return true;
+}
+const HELPERS = {
+  fail, json, str, numIn, readJson, requireAdmin, auditStmt, boundConnector, sendAsAgent, CONNECTOR_STALE_MS,
+  sendText: (env, user, contactId, text) => sendChatMessage(env, user, String(contactId), { text })
+};
+
 /* ---------- punctual autopublishing ----------
    GitHub starts its own scheduled runs 10-40 min late, so a Cloudflare cron (wrangler.toml [triggers]) checks every
    5 minutes whether an approved slot is due and still waiting, and if so starts the publish workflow right away.
@@ -3198,9 +3247,14 @@ async function startReport(env, workflow) {
   if (resp.status !== 204) console.error(workflow + ' dispatch failed:', resp.status);
 }
 
+clients.setup(HELPERS);
+agent.setup(HELPERS);
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(ensureAccrued(env));
+    // agent jobs nobody picked up (the connector was not polling)
+    ctx.waitUntil((async () => { for (let i = 0; i < 3 && await agent.runDue(env); i++); })().catch(() => console.error('agent cron failed')));
     if (event.cron === MORNING_CRON) ctx.waitUntil(cleanupMedia(env));
     const job = event.cron === MORNING_CRON ? startReport(env, 'morning.yml')
       : event.cron === EVENING_CRON ? startReport(env, 'evening.yml') : autoPublish(env);
@@ -3216,11 +3270,11 @@ export default {
     }
   },
 
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       try {
-        return secure(await api(req, env, url), { api: true });
+        return secure(await api(req, env, url, ctx), { api: true });
       } catch (e) {
         if (e instanceof HttpError) return secure(json(Object.assign({ error: e.message }, e.extra), e.status), { api: true });
         console.error('api error:', e && e.message ? String(e.message).slice(0, 200) : 'unknown');

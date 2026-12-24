@@ -187,16 +187,17 @@ function activeProducts() {
 function findProduct(id) { return S.data.products.filter(function (p) { return p.id === id; })[0]; }
 
 /* ---------- header / drawer ---------- */
-var TABS = [['orders', 'Заказы'], ['chats', 'Чаты'], ['summary', 'Сводка', 1], ['content', 'Контент'], ['goods', 'Товары']];
+var TABS = [['orders', 'Заказы'], ['chats', 'Чаты'], ['base', 'Клиенты'], ['summary', 'Сводка', 1], ['content', 'Контент'], ['goods', 'Товары']];
 var DRAWER = [
   ['summary', 'Статистика и касса', 'Обращения, заказы, оплаты, касса', 1],
   ['profit', 'Прибыль и расходы', 'Закупка, доставка, расходы → чистая прибыль', 1],
   ['ads', 'Реклама', 'Расход по товарам, курс доллара, цена лида', 1],
   ['orders', 'Заказы', 'Все заказы по статусам', 0],
   ['chats', 'Чаты', 'Переписка WhatsApp, таргет или органика', 0],
+  ['base', 'Клиентская база', 'Список клиентов и рассылка', 0],
   ['goods', 'Склад', 'Остатки и цены товаров', 0],
   ['managers', 'Менеджеры и доступы', 'Кто работает, пароли, доступ', 1],
-  ['bot', 'Бот (ИИ-менеджер)', 'Сколько обработал, где позвал человека', 1],
+  ['bot', 'ИИ-менеджер', 'Режим, товары, проверка агента', 1],
   ['settings', 'Настройки', 'Номера WhatsApp, таргет-тексты, ссылка на оплату, шаблоны', 1],
   ['account', 'Моя почта и пароль', 'Смена почты, пароля, номера WhatsApp', 0]
 ];
@@ -667,20 +668,6 @@ function renderManagers() {
     '<small class="db mt8">Передайте менеджеру почту и пароль лично. Отключённый менеджер сразу теряет доступ.</small></div>';
 }
 
-function renderBot() {
-  if (!S.loaded.bot) return loadingHTML();
-  var b = S.data.bot;
-  if (!b) return errNotice('bot') + '<div class="h1">Бот (ИИ-менеджер)</div><div class="card empty">ИИ-менеджер ещё не подключён, появится на следующем этапе.</div>';
-  var issues = Array.isArray(b.issues) ? b.issues : [];
-  var k = [['Обработал обращений', b.handled], ['Оформил заказов', b.orders], ['Отправил ссылок на оплату', b.payLinks], ['Позвал человека', b.calledHuman]];
-  return '<div class="h1">Бот (ИИ-менеджер)</div><div class="kpis">' + k.map(function (x, i) {
-    return '<div class="card kpi kc' + (i + 1) + '"><div class="k">' + x[0] + '</div><div class="v">' + esc(x[1] == null ? 0 : x[1]) + '</div></div>';
-  }).join('') + '</div><div class="card"><div class="fw6 mb6">Где бот позвал человека</div>' +
-    (issues.length ? issues.map(function (i) {
-      return '<div class="post-row"><div class="gap12"><b class="w52">' + esc(i.time) + '</b><div><div>' + esc(i.client) + ': «' + esc(i.question) + '»</div><small>' + esc(i.reason) + '</small></div></div></div>';
-    }).join('') : '<div class="muted fs14">Пока таких случаев не было.</div>') + '</div>';
-}
-
 function renderSettings() {
   if (!S.loaded.settings) return loadingHTML();
   var s = S.data.settings || {};
@@ -733,7 +720,8 @@ function renderView() {
     case 'content': return renderContent();
     case 'goods': return renderGoods();
     case 'managers': return renderManagers();
-    case 'bot': return renderBot();
+    case 'bot': return Bx.renderAgent();
+    case 'base': return Bx.renderBase();
     case 'settings': return renderSettings();
     case 'chats': return renderChats();
     case 'account': return renderAccount();
@@ -858,7 +846,7 @@ function cardHTML() {
     '<div id="del-area"></div><div class="hist" id="hist"></div></div></div>';
 }
 // draftStatus: status picked in the table row that still needs extra fields; it is saved with the card.
-function openCard(id, draftStatus) {
+function openCard(id, draftStatus, prefill) {
   var o = id ? S.data.orders.filter(function (x) { return x.id === id; })[0] : null;
   var base;
   if (o) { base = Object.assign({}, o); base.status = ostat(o); }
@@ -866,6 +854,7 @@ function openCard(id, draftStatus) {
     base = { name: '', phone: '', city: '', address: '', productId: '', productName: '', qty: 1, sum: 0, source: 'Другое', post: '', status: 'new', track: '', comment: '' };
     var ap = activeProducts();
     if (ap.length === 1) { base.productId = ap[0].id; base.productName = ap[0].name; base.sum = num(ap[0].price); }
+    if (prefill) Object.assign(base, prefill.fields);
   }
   var its = (o && o.items || []).map(function (i) { return { productId: i.productId, qty: i.qty, sum: num(i.sum), manual: true }; });
   S.card = { id: o ? o.id : null, isNew: !o, status: draftStatus && STN[draftStatus] ? draftStatus : base.status, orig: base, busy: false, up: its.length > 0, items: its };
@@ -875,6 +864,7 @@ function openCard(id, draftStatus) {
   // An existing order keeps its saved sum unless it equals price x paid (then it still follows the price).
   var pr0 = cardPrice();
   S.card.sumManual = !!o && num(o.sum) > 0 && !(pr0 && num(o.sum) === pr0 * cardQty().paid);
+  if (prefill) { S.card.sumManual = !!prefill.fields.sum; S.card.linkChat = prefill.chatId; }
   S.card.items.forEach(function (it) { var pr = itemPrice(it.productId); it.manual = !(pr && num(it.sum) === pr * it.qty); });
   syncQty();
   var cb = $('#card-close'); if (cb) cb.focus();
@@ -1054,7 +1044,10 @@ async function saveCard() {
   if (c.isNew) {
     var body = Object.assign({}, f, { status: c.status });
     if (!body.items.length) delete body.items;
-    ok = await run('Заказ создан', function () { return api('POST', '/api/orders', body); });
+    ok = await run('Заказ создан', async function () {
+      var r = await api('POST', '/api/orders', body);
+      if (c.linkChat) await api('POST', '/api/agent/link-order', { contactId: c.linkChat, orderId: Number(r.id) });
+    });
   } else {
     var patch = {}, o = c.orig;
     Object.keys(f).forEach(function (k) {
@@ -1367,7 +1360,7 @@ function chatRowsHTML() {
     return '<button type="button" class="crow' + (C.openId === c.id ? ' on' : '') + (c.unread ? ' unr' : '') + '" data-act="chat-open" data-id="' + c.id + '">' +
       '<span class="cr1"><b>' + esc(chatName(c)) + '</b><small>' + esc(chatTime(c.lastAt)) + '</small></span>' +
       '<span class="cr2"><span class="prev">' + esc(c.preview || '') + '</span>' + (c.unread ? '<span class="ubadge">' + esc(c.unread) + '</span>' : '') + '</span>' +
-      '<span class="cr3">' + chatSrcBadge(c) + phoneTag(c) + (c.numberLabel ? ' <small>' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : '') + '</small>' : '') + '</span></button>';
+      '<span class="cr3">' + (c.agentFlag === 'human' ? '<span class="badge bx-tag s-pay">Нужен человек</span> ' : c.agentFlag === 'reply' ? '<span class="badge bx-tag s-accepted">Есть ответ</span> ' : '') + chatSrcBadge(c) + phoneTag(c) + (c.numberLabel ? ' <small>' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : '') + '</small>' : '') + '</span></button>';
   }).join('');
 }
 
@@ -1502,7 +1495,7 @@ function chatComposerHTML() {
   var tools = qr ? '<button type="button" class="icon-btn" data-act="rec-start" aria-label="Записать голосовое" title="Голосовое сообщение">' + MIC_SVG + '</button>' +
     '<button type="button" class="icon-btn" data-act="chat-attach" aria-label="Прикрепить фото" title="Фото">' + IMG_SVG + '</button>' +
     '<input type="file" id="chat-img" class="hide" accept="image/jpeg,image/png,image/webp" aria-label="Фото для отправки">' : '';
-  return notes + '<div class="notice hide" id="chat-err" role="alert"></div>' +
+  return notes + '<div id="agent-draft">' + Bx.draftHTML() + '</div><div class="notice hide" id="chat-err" role="alert"></div>' +
     '<div class="chat-compose">' + tools + '<label class="sr" for="chat-reply">Ответ клиенту</label><textarea id="chat-reply" rows="2" placeholder="Ответ клиенту (Ctrl+Enter — отправить)">' + esc(S.chat.draft) + '</textarea>' +
     '<button type="button" class="btn pri" id="chat-send" data-act="chat-send"' + (S.chat.sending ? ' disabled' : '') + '>Отправить</button></div>';
 }
@@ -1548,6 +1541,7 @@ function chatsPaintMessages() {
   box.innerHTML = chatMsgsHTML();
   if (head) head.innerHTML = chatHeadHTML();
   if (foot && !foot.contains(document.activeElement) && !S.chat.rec) foot.innerHTML = chatComposerHTML();
+  else { var ad = $('#agent-draft'); if (ad) ad.innerHTML = Bx.draftHTML(); }  // the suggestion changes even while a reply is typed
   if (prepended) box.scrollTop = box.scrollHeight - fromBottom;
   else if (stick) box.scrollTop = box.scrollHeight;
 }
@@ -1582,7 +1576,7 @@ async function chatsRefreshThread() {
     var d = await api('GET', '/api/chats/' + id);
     if (C.openId !== id) return;
     var sig = JSON.stringify([d.messages.map(function (m) { return m.id + m.status; }), d.chat.traffic, d.chat.targetCode, d.chat.orderId, d.chat.numberStatus, d.chat.historyPending, d.chat.historyDone,
-      d.chat.numberId, (d.phones || []).map(function (p) { return [p.numberId, p.problem, p.status]; })]);
+      d.chat.numberId, (d.phones || []).map(function (p) { return [p.numberId, p.problem, p.status]; }), d.draft && d.draft.id]);
     C.thread = d; C.phones = d.phones || [];
     if (sig !== C.sig) { C.sig = sig; if (S.tab === 'chats') chatsPaintMessages(); }
   } catch (e) { /* keep the old thread; the next poll retries */ }
@@ -1590,7 +1584,7 @@ async function chatsRefreshThread() {
 async function chatOpen(id) {
   var C = S.chat;
   recCancel(true);
-  C.openId = id; C.thread = null; C.draft = ''; C.sig = '';
+  C.openId = id; C.thread = null; C.draft = ''; C.sig = ''; C.agentEdit = null;
   C.list.forEach(function (c) { if (c.id === id) c.unread = 0; });
   chatsPaintList(); chatsPaintThread();
   window.scrollTo(0, 0);
@@ -1611,7 +1605,11 @@ async function chatSend() {
   C.sending = true; showChatErr('');
   var btn = $('#chat-send'); if (btn) btn.disabled = true;
   try {
-    var d = await api('POST', '/api/chats/' + id + '/send', { text: text });
+    // a suggestion moved into the field is sent through its draft, so that it counts as «исправлено»
+    var edit = C.agentEdit && C.agentEdit.chat === id ? C.agentEdit : null;
+    var d = await api('POST', edit ? '/api/agent/drafts/' + edit.id + '/send' : '/api/chats/' + id + '/send', { text: text });
+    C.agentEdit = null;
+    if (edit && C.thread) C.thread.draft = null;
     C.sending = false;
     if (C.openId !== id) return;
     C.draft = ''; var ta = $('#chat-reply'); if (ta) ta.value = '';
@@ -1802,6 +1800,27 @@ async function chatOpenOrder(orderId) {
   if (!S.data.orders.some(function (o) { return o.id === String(orderId); })) await load('orders');
   openCard(String(orderId));
 }
+// «Оформить заказ» on a suggestion: the chat's order if there is one, else a new card filled with what the agent collected.
+async function agentOrder(data) {
+  var chat = S.chat.thread && S.chat.thread.chat;
+  if (!chat || !data) return;
+  if (chat.orderId) return chatOpenOrder(chat.orderId);
+  if (!S.data.products.length) await load('products');
+  var fields = { name: data.name || '', phone: chat.phone || '', city: data.city || '', address: data.address || '', source: 'WhatsApp' };
+  if (data.productId) { fields.productId = data.productId; fields.productName = data.product; }
+  if (data.qty) fields.qty = fields.paidQty = data.qty;
+  if (data.sum) fields.sum = data.sum;
+  if (data.delivery) fields.delivery = data.delivery;
+  openCard(null, null, { fields: fields, chatId: chat.id });
+}
+var Bx = window.ClientsUI({
+  S: S, esc: esc, fmt: fmt, api: api, toast: toast, doRender: doRender,
+  products: function () { return S.data.products; },
+  loadProducts: function () { if (!S.data.products.length) load('products'); },
+  openChat: function (id) { S.tab = 'chats'; if (!S.chat) S.chat = freshChat(); S.chat.loaded = false; renderHeader(); doRender(true); chatOpen(id); },
+  refreshChat: function () { S.chat.sig = ''; chatsRefreshThread(); chatsLoadList(); },
+  makeOrder: function (data) { agentOrder(data).catch(function (e) { toast('Не получилось: ' + e.message, 'err'); }); }
+});
 function chatsPoll() {
   if (!S.auth || S.tab !== 'chats' || document.visibilityState !== 'visible' || !S.chat) return;
   chatsLoadList();
@@ -2015,7 +2034,6 @@ var LOADERS = {
   settings: ['GET', '/api/settings', function (d) { S.data.settings = d.settings || null; }],
   finance: ['GET', '/api/finance', function (d) { S.data.finance = d.finance || {}; }],
   users: ['GET', '/api/users', function (d) { S.data.users = d.users || []; }],
-  bot: ['GET', '/api/bot', function (d) { S.data.bot = d.bot || null; }],
   numbers: ['GET', '/api/wa-numbers', function (d) { S.data.numbers = d.numbers || []; }],
   targets: ['GET', '/api/targets', function (d) { S.data.targets = d.targets || []; }],
   server: ['GET', '/api/wa-server', function (d) { S.data.server = d.server || null; S.data.servers = d.servers || (d.server ? [d.server] : []); S.data.diag = d.diag || null; }],
@@ -2035,7 +2053,7 @@ async function load(key) {
   S.loaded[key] = true;
   scheduleRender();
 }
-function allKeys() { return S.admin ? ['orders', 'products', 'content', 'settings', 'finance', 'users', 'bot', 'numbers', 'targets', 'server', 'campaigns'] : ['orders', 'products', 'content', 'settings']; }
+function allKeys() { return S.admin ? ['orders', 'products', 'content', 'settings', 'finance', 'users', 'numbers', 'targets', 'server', 'campaigns'] : ['orders', 'products', 'content', 'settings']; }
 async function loadAll() { await Promise.all(allKeys().map(load)); loadAdP(); loadInq(); }
 /* «Обращения» of the selected period: WhatsApp clients who wrote (new: target / organic; returning). */
 async function loadInq() {
@@ -2080,7 +2098,7 @@ function pollKeys() {
   var t = S.tab;
   if (t === 'content') return ['content'];
   if (t === 'managers') return ['users'];
-  if (t === 'bot') return ['bot'];
+  if (t === 'bot' || t === 'base') return [];
   if (t === 'settings') return S.admin ? ['numbers', 'targets', 'server'] : ['numbers', 'targets'];
   if (t === 'account' || t === 'chats') return [];
   if (t === 'ads' && S.admin) return ['campaigns', 'fx', 'products'];
@@ -2093,6 +2111,7 @@ async function poll() {
   if (S.tab === 'summary') loadInq();
   if (S.admin && S.tab === 'ads') loadAdSpend();
   if (S.tab !== 'chats') chatsCount();
+  Bx.poll();
 }
 
 /* ---------- auth ---------- */
@@ -2108,6 +2127,7 @@ function resetSession() {
   S.auth = false; S.user = null; S.admin = false; S.loaded = {}; S.errors = {}; S.card = null; S.drawer = false; S.kz = null;
   S.data = { orders: [], products: [], finance: {}, content: [], users: [], settings: null, bot: null, numbers: [], targets: [], server: null, servers: [], campaigns: [], adP: null, adSpend: null, fx: null };
   S.chat = freshChat();
+  Bx.reset();
   $('#card-root').innerHTML = '';
   renderAll();
 }
@@ -2155,7 +2175,7 @@ async function doPublish(date, time) {
 }
 
 var ACTIONS = {
-  'tab': function (t) { recCancel(true); S.tab = t.dataset.tab; S.drawer = false; S.resetFor = null; if (S.tab === 'chats' && S.chat) S.chat.loaded = false; renderDrawer(); renderHeader(); doRender(true); window.scrollTo(0, 0); poll(); },
+  'tab': function (t) { recCancel(true); S.tab = t.dataset.tab; S.drawer = false; S.resetFor = null; if (S.tab === 'chats' && S.chat) S.chat.loaded = false; renderDrawer(); renderHeader(); doRender(true); window.scrollTo(0, 0); poll(); Bx.enter(S.tab); },
   'drawer': function () { S.drawer = !S.drawer; renderDrawer(); },
   'drawer-close': function () { S.drawer = false; renderDrawer(); },
   'logout': function () { doLogout(); },
@@ -2362,6 +2382,8 @@ function readExtras(pid) {
 }
 // Re-renders only the results card (inputs keep focus).
 function refreshProfitCard() { if (S.tab === 'profit') { var el = document.getElementById('profit-res'); if (el) el.innerHTML = profitResHTML(); var ee = document.getElementById('profit-eco'); if (ee) ee.innerHTML = ecoHTML(adEco(S.period)); } }
+
+Object.assign(ACTIONS, Bx.actions);
 
 /* ---------- event wiring ---------- */
 document.addEventListener('click', function (e) {
