@@ -19,11 +19,11 @@ const NOTE_MEDIA_FAIL = 'не удалось загрузить файл — о�
 const HISTORY_BATCH = 15;
 const SYNC_ON_DEMAND = 6;                 // proto HistorySyncType.ON_DEMAND
 const ON_DEMAND_PER_CHAT = 1000;          // one on-demand answer holds one page (<= 50) of one chat
-const EMPTY_CHATS_CAP = 3000;             // chats WITHOUT messages that a pairing sends to the CRM (one D1 row each)
+const EMPTY_CHATS_CAP = 8000;             // chats WITHOUT messages that a pairing sends to the CRM (one D1 row each)
 const REQ_KEEP_MS = 15 * 60000;           // an on-demand request nobody answered is forgotten after this
 
 export function createBridge({
-  crm, queue, makeSocket, wipeAuth, renderQr, downloadMedia, downloadHistory, prepareVoice, version, stateDir, voiceHint = { current: null },
+  crm, queue, makeSocket, wipeAuth, renderQr, downloadMedia, downloadHistory, decodeInlineHistory, prepareVoice, version, stateDir, voiceHint = { current: null },
   encodeMessage = (m) => m, decodeMessage = (m) => m,
   log = console, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), random = Math.random,
   now = Date.now, watchdogMs = 5 * 60000, watchTickMs = 15000, sleepGapMs = 60000, stuckMs = 3 * 60000,
@@ -413,6 +413,8 @@ export function createBridge({
   function harvestHistory(m) {
     const c = unwrap(m && m.message);
     const n = c && c.protocolMessage && c.protocolMessage.historySyncNotification;
+    const inline = n && n.initialHistBootstrapInlinePayload;
+    if (inline && inline.length) return inlineHistory(inline, String((m.key && m.key.id) || inline.length));
     if (!n || typeof downloadHistory !== 'function' || !(n.directPath || n.url)) return null;
     const type = toNum(n.syncType);
     if (type === 1 || type === 4) return null;                   // INITIAL_STATUS_V3, PUSH_NAME: no chats
@@ -423,6 +425,21 @@ export function createBridge({
     pendingBlobs.add(p);
     p.finally(() => pendingBlobs.delete(p)).catch(() => {});
     return p;
+  }
+  // Field report 2026-12-24: the first chunk (INITIAL_BOOTSTRAP, the chat list) comes inside the message itself. Baileys 6.7 asks for
+  // that but cannot read it ("Cannot derive from empty media key"), so the chats were lost. Baileys emits no messaging-history.set for it.
+  async function inlineHistory(bytes, id) {
+    if (typeof decodeInlineHistory !== 'function' || harvested.has('inline:' + id)) return;
+    harvested.add('inline:' + id);
+    try {
+      const h = await decodeInlineHistory(bytes);
+      const r = readContacts({ mappings: h.mappings });
+      const fresh = learnPairs([...r.lidPn].map(([lid, phone]) => ({ lid, phone })));
+      info(`history inline: syncType ${h.syncType}, ${(h.chats || []).length} chats, ${(h.mappings || []).length} lid mappings, ${bytes.length} bytes`);
+      readOwn();
+      await announce(fresh);
+      await onHistory(h);
+    } catch (e) { log.warn && log.warn('inline history failed: ' + short(e && e.message, 100)); }
   }
   async function harvestBlob(n, type) {
     try {
@@ -507,14 +524,14 @@ export function createBridge({
     }
     const withMsgs = new Set(events.filter((e) => e.profileName).map((e) => e.waId));
     const all = events.concat(contactEvents(found, withMsgs));
-    // Chats of the phone that came without messages (or beyond the cap): contact only. WhatsApp Web loads their messages on demand.
+    // Chats of the phone that came without messages (or beyond the cap): contact only, of any age (the client base needs old clients
+    // too). WhatsApp Web loads their messages on demand.
     let empty = 0;
     if (!onDemand) {
       const have = new Set(events.map((e) => e.waId));
       have.forEach((w) => chatsSent.add(w));
-      const min = Math.floor(Date.now() / 1000) - HISTORY_DAYS * 86400;
       for (const ce of mapChats(h.chats, ownPhone, lidPn)) {
-        if (have.has(ce.waId) || chatsSent.has(ce.waId) || (ce.lastTs && ce.lastTs < min)) continue;
+        if (have.has(ce.waId) || chatsSent.has(ce.waId)) continue;
         if (emptyChats >= EMPTY_CHATS_CAP) break;
         ce.profileName = names.get(ce.waId) || ce.profileName;
         chatsSent.add(ce.waId); emptyChats++; empty++;

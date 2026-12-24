@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+import { inflate } from 'node:zlib';
 import QRCode from 'qrcode';
-import makeWASocket, { fetchLatestBaileysVersion, downloadMediaMessage, downloadHistory, Browsers, BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
+import makeWASocket, { fetchLatestBaileysVersion, downloadMediaMessage, downloadHistory, processHistoryMessage, Browsers, BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
 import { useDurableAuthState } from './authstate.js';
 import { createCrm } from './crm.js';
 import { createEventQueue } from './queue.js';
@@ -115,6 +117,12 @@ const bridge = createBridge({
   decodeMessage: (b) => proto.Message.decode(Buffer.from(b, 'base64')),
   renderQr: (qr) => QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' }),
   downloadHistory: (n, opts) => downloadHistory(n, Object.assign({ timeout: 60000 }, opts)),   // no download may hang forever
+  // The first history chunk travels inside the message (deflated HistorySync); Baileys 6.7 cannot read it, see bridge.js inlineHistory.
+  decodeInlineHistory: async (bytes) => {
+    const sync = proto.HistorySync.decode(await promisify(inflate)(bytes));
+    const mappings = sync.phoneNumberToLidMappings || [];
+    return Object.assign(processHistoryMessage(sync), { mappings });
+  },
   downloadMedia: (m, sock) => downloadMediaMessage(m, 'buffer', { options: { timeout: 60000 } }, { logger, reuploadRequest: sock.updateMediaMessage }),
   prepareVoice: (buf, mime) => prepareVoice(buf, mime, { log: logger }),
   watchdogMs: cfg.watchdogMinutes * 60000,

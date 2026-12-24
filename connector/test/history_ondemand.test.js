@@ -192,12 +192,13 @@ test('chats without messages are sent as chat events (name, lid mapping, convers
   t.sockets[0].ev.emit('messaging-history.set', { chats, contacts: [], messages: [msg(P1 + '@s.whatsapp.net', 'M1', false, 10, 'hi')], syncType: 3, progress: 20 });
   await settle();
   const ce = t.calls.events.filter((e) => e.kind === 'chat');
-  assert.deepEqual(ce.map((e) => [e.waId, e.profileName, e.lastTs, e.chatJid]), [['77071110002', 'Пустой', NOW - 3600, '77071110002@s.whatsapp.net']], 'older than a year and chats with messages are skipped');
+  assert.deepEqual(ce.map((e) => [e.waId, e.profileName, e.lastTs, e.chatJid]), [['77071110002', 'Пустой', NOW - 3600, '77071110002@s.whatsapp.net'],
+    ['77071110003', '', NOW - 400 * 86400, '77071110003@s.whatsapp.net']], 'chats with messages are skipped, old clients are kept (the client base needs them)');
   t.calls.events.length = 0;
   t.sockets[0].ev.emit('messaging-history.set', { chats, contacts: [], messages: [], syncType: 3, progress: 30 });
   await settle();
   assert.equal(t.calls.events.filter((e) => e.kind === 'chat').length, 0, 'announced once');
-  assert.ok(t.calls.logs.some((l) => /1 chats without messages/.test(l)));
+  assert.ok(t.calls.logs.some((l) => /2 chats without messages/.test(l)));
 });
 
 test('final alias pass: every lid sent as a lid-only chat is announced again with its phone after the sync ends', async () => {

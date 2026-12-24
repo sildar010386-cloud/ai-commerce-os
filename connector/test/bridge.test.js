@@ -582,6 +582,37 @@ test('lid: the history-sync blob is read for phoneNumberToLidMappings (which Bai
   assert.equal(t2.calls.events.length, 0);
 });
 
+test('the first history chunk that arrives inside the message is read: chats with and without messages, of any age, once', async () => {
+  const { proto, processHistoryMessage } = await import('@whiskeysockets/baileys');
+  const zlib = await import('node:zlib');
+  const now = Math.floor(Date.now() / 1000), old = now - 700 * 86400, W = '@s.whatsapp.net';
+  const payload = zlib.deflateSync(Buffer.from(proto.HistorySync.encode(proto.HistorySync.fromObject({
+    syncType: 0, progress: 100,
+    conversations: [
+      { id: '77072220001' + W, conversationTimestamp: now - 60, messages: [{ message: { key: { remoteJid: '77072220001' + W, fromMe: false, id: 'INL1' }, message: { conversation: 'Сколько стоит?' }, messageTimestamp: now - 60 } }] },
+      { id: '77072220002' + W, conversationTimestamp: old, messages: [] },
+      { id: '33333333333333@lid', conversationTimestamp: old, messages: [] }
+    ],
+    phoneNumberToLidMappings: [{ pnJid: '77072220003' + W, lidJid: '33333333333333@lid' }]
+  })).finish()));
+  const t = setup({ decodeInlineHistory: async (bytes) => {
+    const sync = proto.HistorySync.decode(zlib.inflateSync(bytes));
+    return Object.assign(processHistoryMessage(sync), { mappings: sync.phoneNumberToLidMappings });
+  } });
+  await open(t);
+  // through the wire format, as WhatsApp delivers it
+  const message = proto.Message.decode(proto.Message.encode(proto.Message.fromObject({ protocolMessage: { type: 5, historySyncNotification: { syncType: 0, initialHistBootstrapInlinePayload: payload } } })).finish());
+  const m = { key: { remoteJid: '77011112233' + W, fromMe: true, id: 'BOOT' }, messageTimestamp: now, message };
+  t.sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [m] });
+  t.sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [m] });
+  for (let i = 0; i < 20; i++) await tick();
+  assert.deepEqual(t.calls.events.filter((e) => e.kind === 'history').map((e) => [e.waId, e.msg.id]), [['77072220001', 'INL1']]);
+  assert.deepEqual(t.calls.events.filter((e) => e.kind === 'chat').map((e) => e.waId).sort(), ['77072220002', '77072220003']);
+  // a damaged payload is only logged
+  t.sockets[0].ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '77011112233' + W, fromMe: true, id: 'BAD' }, message: { protocolMessage: { historySyncNotification: { syncType: 0, initialHistBootstrapInlinePayload: Buffer.from('zz') } } } }] });
+  for (let i = 0; i < 6; i++) await tick();
+});
+
 test('lid: the outbox item flag and the known lid set decide the @lid address; a phone is never sent to @lid', async () => {
   const t = setup();
   await open(t);
