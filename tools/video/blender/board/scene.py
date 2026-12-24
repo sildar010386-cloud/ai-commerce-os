@@ -5,8 +5,9 @@ from mathutils import Vector, Matrix, Quaternion
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT, PCT, SPP, FR = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 BLUR = len(sys.argv) > 5
-MODE = os.environ.get('MODE', 'hook')      # hook | shirt | peek
-N = dict(hook=96, shirt=66, peek=60)[MODE]
+MODE = os.environ.get('MODE', 'hook')      # hook | shirt | peek | back | tree
+N = dict(hook=96, shirt=66, peek=60, back=116, tree=80)[MODE]
+NEW = MODE in ('back', 'tree')
 random.seed(7)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -98,8 +99,48 @@ def light(kind, loc, target, energy, col, size=1):
     return o
 
 
+def lathe(name, prof, m, seg=28, parent=None, mod=None, sub=1):
+    v, f = [], []
+    for j, (r, z) in enumerate(prof):
+        for i in range(seg):
+            a = 2 * math.pi * i / seg; rs, dz = mod(i, a, j) if mod else (1, 0)
+            v.append((r * rs * math.cos(a), r * rs * math.sin(a), z + dz))
+    for j in range(len(prof) - 1):
+        for i in range(seg): f.append((j * seg + i, j * seg + (i + 1) % seg, (j + 1) * seg + (i + 1) % seg, (j + 1) * seg + i))
+    return obj(name, v, f, m, parent=parent, sub=sub)
+
+
+def sweep(name, pts, rx, ry, m, parent=None, seg=18, sub=1):
+    n = len(pts); v, f = [], []
+    for i, p in enumerate(pts):
+        p = Vector(p); t = (Vector(pts[min(i + 1, n - 1)]) - Vector(pts[max(i - 1, 0)])).normalized()
+        u = t.cross(Vector((0, 1, 0))).normalized(); w = Vector((0, 1, 0))
+        for k in range(seg):
+            a = 2 * math.pi * k / seg; v.append(tuple(p + u * (rx[i] * math.cos(a)) + w * (ry[i] * math.sin(a))))
+    for i in range(n - 1):
+        for k in range(seg): f.append((i * seg + k, i * seg + (k + 1) % seg, (i + 1) * seg + (k + 1) % seg, (i + 1) * seg + k))
+    f += [tuple(reversed(range(seg))), tuple((n - 1) * seg + k for k in range(seg))]
+    return obj(name, v, f, m, parent=parent, sub=sub)
+
+
+def orient(name, parent, loc, d):
+    d = Vector(d).normalized(); e = empty(name, parent, loc); e.rotation_mode = 'QUATERNION'
+    e.rotation_quaternion = d.to_track_quat('Z', 'X' if abs(d.y) > .9 else 'Y'); return e
+
+
 ss = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(max(0, min(1, (x - a) / (b - a))))
 lerp = lambda a, b, t: a + (b - a) * t
+
+
+def T(f, pts):
+    """smooth interpolation through (frame, value) points"""
+    if f <= pts[0][0]: return pts[0][1]
+    for (a, va), (b, vb) in zip(pts, pts[1:]):
+        if f <= b: return lerp(va, vb, ss(a, b, f))
+    return pts[-1][1]
+
+
+def blinkm(f, cs, w=1.6): return max([max(0, 1 - abs(f - c) / w) for c in cs] or [0])
 
 # ---------- materials
 M = dict(
@@ -339,9 +380,108 @@ for y in (-.2, .2):
 curve('hn', [(0, -.075, -.06), (0, -.07, -.005), (0, 0, .006), (0, .07, -.005), (0, .075, -.06)], .013, M['strap'], K)
 curve('sock', [(-.03, .2, -.2), (-.04, .26, -.21), (-.05, .285, -.27), (-.06, .27, -.35)], .026, M['sock'], K)
 
+# ---------- sequel modes (REEL-106): back = snow + bouquet, tree = Santa hat + little fir
+ST = {}
+if NEW:
+    for o in K.children: o.hide_render = True
+    zt0 = Z0 + L * .95
+    TOP = empty('TOP', B, (0, 0, zt0))
+if MODE == 'back':
+    snow = mat('snow', (.96, .975, 1), .9, sheen=.5, sss=.2, bump=.25, bscale=220)
+    SNOW = []
+    def sn(name, r, loc, parent, grp, zoff=0):
+        o = ell(name, r, (loc[0], loc[1], loc[2] - zoff), snow, parent, 16); SNOW.append((o, Vector(r), grp)); return o
+    sn('cap', (.108, .054, .05), (0, 0, 1.665), TOP, 'cap', zt0)
+    sn('cL', (.05, .04, .036), (-.088, -.012, 1.633), TOP, 'top', zt0); sn('cR', (.05, .04, .034), (.082, -.016, 1.626), TOP, 'top', zt0)
+    sn('cF', (.056, .03, .03), (0, -.046, 1.652), TOP, 'top', zt0); sn('cT', (.05, .04, .03), (.012, 0, 1.712), TOP, 'cap', zt0)
+    for q in (-1, 1):
+        sn('sh2', (.04, .034, .028), (q * .19, -.006, .93), B, 'sh')
+        sn('sc', (.05, .038, .028), (q * .2, -.058, 1.05), SCF, 'sc'); sn('sc2', (.04, .03, .024), (q * .235, -.01, 1.052), SCF, 'sc')
+    sn('sc3', (.045, .034, .026), (-.1, -.08, 1.056), SCF, 'sc'); sn('sc4', (.04, .03, .024), (.04, -.082, 1.052), SCF, 'sc')
+    FALL = []
+    for (lx, ly, lz) in ((-.088, -.012, 1.633), (.082, -.016, 1.626), (0, -.046, 1.652), (-.19, -.006, .93), (.19, -.006, .93), (-.2, -.058, 1.05), (.2, -.058, 1.05), (.04, -.08, 1.05)):
+        o = ell('ch', (.03, .026, .02), (0, 0, -5), snow, None, 12)
+        FALL.append((o, (lx, ly, lz), (random.uniform(-.25, .25), random.uniform(-.35, .05)), random.uniform(0, 2), .02))
+    for i in range(26):
+        rr = random.uniform(.008, .016); o = ell('fl', (rr, rr, rr), (0, 0, -5), snow, None, 8)
+        FALL.append((o, (random.uniform(-.2, .2), random.uniform(-.06, .03), random.uniform(1.0, 1.68)), (random.uniform(-.2, .2), random.uniform(-.3, .05)), random.uniform(0, 4), rr))
+    # bouquet in the right hand
+    paper = mat('paper', (.98, .78, .74), .7, bump=.3, bscale=60); leaf = mat('leaf', (.02, .2, .05), .6, sheen=.3)
+    rib = mat('rib', (.75, .06, .12), .4, sheen=.8, coat=.3)
+    fl = [mat('fr', (.78, .03, .07), .5, sheen=.6, sss=.1), mat('fp', (.97, .46, .6), .5, sheen=.6, sss=.1), mat('fw', (.98, .95, .9), .5, sheen=.6, sss=.1)]
+    fc = mat('fc', (1, .8, .05), .5, emit=.5)
+    BQ = empty('BQ', limb['hd', 1], (0, .03, .10)); BQ.scale = (1.4,) * 3
+    zs = [-.18, -.14, -.08, -.02, .04, .10, .14]
+    cone = lathe('cone', [(.1 * (z + .18) / .32, z) for z in zs], paper, 22, BQ, lambda i, a, j: (1 + .06 * math.cos(7 * a) + .03 * math.cos(13 * a + 1), 0), sub=0)
+    sd_ = cone.modifiers.new('t', 'SOLIDIFY'); sd_.thickness = .004
+    dirs = [(0, 0, 1)] + [(math.sin(.95) * math.cos(a), math.sin(.95) * math.sin(a), math.cos(.95)) for a in [.3 + 2 * math.pi * i / 6 for i in range(6)]]
+    for n_, d in enumerate(dirs):
+        d = Vector(d); e = orient('fl', BQ, Vector((0, 0, .095)) + d * .1, d); m_ = fl[0] if n_ == 0 else fl[[2, 0, 1][(n_ - 1) % 3]]
+        for q in range(6): a = 2 * math.pi * q / 6 + n_; ell('pe', (.02, .02, .011), (.02 * math.cos(a), .02 * math.sin(a), 0), m_, e, 12)
+        for q in range(5): a = 2 * math.pi * q / 5 + .5 * n_; ell('pi', (.014, .014, .01), (.011 * math.cos(a), .011 * math.sin(a), .01), m_, e, 12)
+        ell('bu', (.014, .014, .012), (0, 0, .02), fc, e, 12)
+    for i in range(8):
+        a = 2 * math.pi * i / 8 + .2; d = Vector((math.cos(a) * .9, math.sin(a) * .9, .3))
+        e = orient('lf', BQ, Vector((.07 * math.cos(a), .07 * math.sin(a), .085)), d); ell('l', (.015, .004, .035), (0, 0, .033), leaf, e, 10)
+    for q in (-1, 1):
+        o = ell('bw', (.034, .011, .02), (q * .03, -.072, .045), rib, BQ, 14); o.rotation_euler = (0, q * .45, 0)
+        o = ell('bt', (.01, .006, .04), (q * .012, -.077, .0), rib, BQ, 10); o.rotation_euler = (0, q * .25, 0)
+    ell('bk', (.016, .013, .015), (0, -.075, .043), rib, BQ, 12)
+if MODE == 'tree':
+    fir = mat('fir', (.03, .2, .06), .8, sheen=.5, bump=.6, bscale=90); fir2 = mat('fir2', (.08, .34, .09), .75, sheen=.6, bump=.4, bscale=120)
+    pot = mat('pot', (.72, .3, .16), .7, bump=.3, bscale=80); soil = mat('soil', (.1, .06, .035), 1)
+    red_h = mat('hatr', (.78, .03, .05), .85, sheen=.8, bump=.2, bscale=100); fur = mat('fur', (.97, .97, .95), 1, sheen=1, sss=.1, bump=.5, bscale=200)
+    orn = [mat('o1', (.85, .04, .06), .12, metal=.4, coat=1), M['brass'], mat('o3', (.1, .28, .92), .12, metal=.4, coat=1)]
+    starm = mat('star', (1, .78, .2), .25, 1, emit=1.6); wire = mat('wire', (.02, .06, .02), .6)
+    TR = empty('TREE', R)
+    lathe('pot', [(0, 0), (.05, 0), (.052, .01), (.072, .08), (.084, .082), (.086, .1), (.075, .1), (.07, .09), (0, .088)], pot, 28, TR)
+    ell('soil', (.068, .068, .012), (0, 0, .092), soil, TR, 16)
+    TIERS = [(.08, .15, .17), (.18, .125, .16), (.27, .10, .15), (.35, .075, .13), (.42, .052, .12)]
+    def sil(z): return max([Rk * (1 - (z - zb) / h) for zb, Rk, h in TIERS if zb <= z <= zb + h] + [.0]) * 1.03 + .008
+    for k, (zb, Rk, h) in enumerate(TIERS):
+        ph = k * .9
+        def mod(i, a, j, ph=ph):
+            if j == 2: return (1 + .12 * math.cos(6 * a + ph) + .05 * math.cos(11 * a + 2 * ph), -.022 * max(0, math.cos(6 * a + ph)))
+            if j == 1: return (1 + .05 * math.cos(6 * a + ph), 0)
+            return (1, 0)
+        lathe('tier', [(0, zb + .05 * h), (.6 * Rk, zb + .01), (Rk, zb), (.92 * Rk, zb + .12 * h), (.62 * Rk, zb + .42 * h), (.3 * Rk, zb + .75 * h), (0, zb + h)], fir, 28, TR, mod)
+        for i in range(20):
+            a = 2 * math.pi * i / 20 + k * .3 + random.uniform(-.06, .06); rr = Rk * (1 + .12 * math.cos(6 * a + ph) + .05 * math.cos(11 * a + 2 * ph)) * .97
+            e = orient('br', TR, (rr * math.cos(a), rr * math.sin(a), zb + .012 - .022 * max(0, math.cos(6 * a + ph))), (math.cos(a) * .8, math.sin(a) * .8, -.5))
+            ell('n', (.013, .011, .036), (0, 0, .02), fir2 if i % 2 else fir, e, 8)
+        for i in range(10):
+            a = 2 * math.pi * i / 10 + k * .5; e = orient('br', TR, (.6 * Rk * math.cos(a), .6 * Rk * math.sin(a), zb + .4 * h), (math.cos(a), math.sin(a), -.1))
+            ell('n', (.012, .011, .034), (0, 0, .02), fir2, e, 8)
+    for n_, (k, a) in enumerate(((0, -1.6), (0, -2.5), (0, -.7), (1, -1.9), (1, -1.2), (2, -1.5), (2, -2.3), (3, -1.65), (1, -.5), (3, -.9))):
+        zb, Rk, h = TIERS[k]; ell('ob', (.016, .016, .016), (Rk * .85 * math.cos(a), Rk * .85 * math.sin(a), zb + .015), orn[n_ % 3], TR, 14)
+    gp = []
+    for j in range(41):
+        t = j / 40; z = .5 - .37 * t; a = 2 * math.pi * 3.2 * t + .5; r = sil(z) + .012; gp.append((r * math.cos(a), r * math.sin(a), z))
+    curve('gw', gp, .0025, wire, TR)
+    BULBS = []
+    for j in range(2, 40, 2):
+        k = (j // 2) % 4; BULBS.append((ell('bl', (.011, .011, .015), gp[j], M['b%d' % k], TR, 10), k, j))
+    verts = []
+    for i in range(10):
+        a = math.pi / 2 + i * math.pi / 5; r_ = .036 if i % 2 == 0 else .016; verts.append((r_ * math.cos(a), r_ * math.sin(a)))
+    sv = [(x, -.007, z) for x, z in verts] + [(x, .007, z) for x, z in verts] + [(0, -.007, 0), (0, .007, 0)]
+    sf = []
+    for i in range(10):
+        j = (i + 1) % 10; sf += [(20, j, i), (21, 10 + i, 10 + j), (i, j, 10 + j, 10 + i)]
+    STAR = empty('STAR', TR, (0, 0, .53)); so_ = obj('star', sv, sf, starm, parent=STAR, smooth=False); so_.location = (0, 0, .042); so_.scale = (1.5,) * 3
+    # Santa hat on top of the board (follows the bend through TOP)
+    HZ = 1.60 - zt0
+    b_ = curve('brim', [((.125) * math.cos(2 * math.pi * i / 20), .07 * math.sin(2 * math.pi * i / 20), HZ) for i in range(20)], .024, fur, TOP, True)
+    sweep('hat', [(0, 0, HZ), (0, 0, HZ + .04), (0, 0, HZ + .08), (.01, 0, HZ + .12), (.03, 0, HZ + .155)], [.118, .105, .088, .066, .046], [.066, .06, .052, .042, .034], red_h, TOP)
+    TAIL = empty('TAIL', TOP, (.03, 0, HZ + .155))
+    sweep('tail', [(0, 0, 0), (.03, 0, .04), (.075, 0, .055), (.12, 0, .035), (.15, 0, -.02), (.16, 0, -.08)], [.046, .04, .036, .033, .031, .03], [.034, .032, .03, .03, .029, .029], red_h, TAIL)
+    ell('pom', (.038, .038, .038), (.162, 0, -.105), fur, TAIL, 16)
+
 
 # ---------- animation (baked: every value is keyed on every frame)
 def P(f):
+    if MODE == 'back': return Vector((.34, 1.85 - .04 * max(0, min(24, f - 92)), 0))
+    if MODE == 'tree': return Vector((.32, .95, 0))
     if MODE == 'peek': return Vector((lerp(-.78, -.16, ss(9, 20, f)) - .75 * ss(43, 50, f), 2.62, 0))
     if MODE == 'shirt': return Vector((-9, 0, 0))
     a = ss(-14, 36, f)                    # approach, already moving at frame 1
@@ -352,7 +492,7 @@ def P(f):
 
 
 def H(f):
-    if MODE != 'hook': return math.radians(6)
+    if MODE != 'hook': return 0 if NEW else math.radians(6)
     return math.radians(46 - 46 * ss(32, 39, f) + 10 * math.sin(math.pi * ss(48, 56, f)) * -1 + 180 * ss(53, 61, f) + 70 * ss(69, 76, f))
 
 
@@ -372,6 +512,73 @@ def foot(f, k):
     return q, lerp(ha, hb, u), t * d
 
 
+def jmp(f):
+    u = max(0, min(1, (f - 85) / 7)); return math.sin(math.pi * u) if 0 < u < 1 else 0
+
+
+def DZ(f):
+    if MODE == 'back':
+        return -.07 * ss(79, 84, f) * (1 - ss(84, 85.5, f)) + .22 * jmp(f) - .05 * max(0, 1 - abs(f - 93) / 3) * (f >= 92)
+    if MODE == 'tree':
+        sq = math.sin(math.pi * max(0, min(1, (f - 8) / 6))); sp = .02 * math.exp(-max(0, f - 14) * .3) * math.sin(max(0, f - 14) * .9) if f > 14 else 0
+        return -.11 * sq + sp + .008 * math.sin(f * .25) * ss(66, 72, f)
+    return 0
+
+
+def JL(f): return .14 * jmp(f) if MODE == 'back' else 0
+
+
+def BODY(f):
+    """lean deg, dz, extra forward bend, extra side bend, (x jitter, roll jitter)"""
+    dz = DZ(f)
+    if MODE == 'back':
+        r = ss(34, 42, f) * (1 - ss(70, 78, f)); shiv = 1 - ss(14, 18, f); pl = blinkm(f, [58, 63], 2)
+        return 3 * (1 - ss(15, 22, f)) + 8 * r + 2 * pl, dz, .15 * r, 0, (.004 * math.sin(f * 4.1) * shiv, .008 * math.sin(f * 3.7) * shiv)
+    ln = 3.5 * ss(12, 17, f) * (1 - ss(26, 31, f))
+    return ln, dz, .03 * ss(12, 17, f) * (1 - ss(26, 31, f)), 0, (0, math.radians(2.5) * math.sin((f - 66) * .25) * ss(66, 70, f))
+
+
+def TRP(f): return Vector((0, -.22 - .07 * (1 - ss(1, 8, f)), DZ(f) + .05 * (1 - ss(1, 8, f))))
+
+
+def FACE(f, sx):
+    """pupil x, pupil z, lid openness, brow angle (+ = inner end up), brow raise"""
+    if MODE == 'back':
+        sh_ = 1 - ss(14, 18, f); bl = max(blinkm(f, [30]), blinkm(f, [58, 63], 1.3))
+        op = T(f, [(1, .9), (9, .9), (12, .62), (18, .62), (21, .9), (76, .9), (80, 1.12), (88, 1.12), (100, 1.0)]) * (1 - bl)
+        px = .007 * math.sin(f * .9) * sh_; pz = T(f, [(1, -.003), (9, -.003), (13, -.024), (18, -.024), (24, -.003), (116, -.003)]) + .004 * math.sin(f * 1.7) * sh_
+        ba = T(f, [(1, 28), (78, 32), (82, -4), (90, -2), (100, 8)])
+        bu = T(f, [(1, .008), (78, .008), (81, .045), (92, .04), (104, .012)])
+        return px, pz, op, ba, bu
+    wk = ss(58, 61, f) * (1 - ss(65, 68, f)) if sx < 0 else 0
+    op = T(f, [(1, 1.08), (14, 1.08), (20, .8), (28, .8), (34, 1.0), (80, 1.0)]) * (1 - blinkm(f, [42])) * (1 - .93 * wk)
+    px = T(f, [(1, 0), (49, 0), (52, .022), (58, .022), (62, 0)]); pz = T(f, [(1, -.026), (28, -.026), (34, -.004), (49, -.004), (52, .02), (58, .02), (62, -.004)])
+    ba = T(f, [(1, 2), (14, 2), (20, 8), (28, 8), (34, 3), (80, 3)]); bu = T(f, [(1, .04), (14, .04), (22, 0), (28, 0), (34, .04), (50, .03), (80, .02)]) - .028 * wk
+    return px, pz, op, ba, bu
+
+
+def MOUTH(f):
+    if MODE == 'back':
+        return T(f, [(1, 1.0), (76, 1.0), (84, 1.5)]), T(f, [(1, 1.2), (36, 1.2), (46, 1.2), (76, 1.0), (78, 1.0), (84, -1.5), (116, -1.5)])
+    return T(f, [(1, .7), (14, .8), (22, 1.2), (34, 1.45), (80, 1.45)]), T(f, [(1, .5), (14, .5), (22, -1.0), (34, -1.5), (80, -1.5)])
+
+
+def ARM(f, sx, walk):
+    if MODE == 'back':
+        j = ss(78, 84, f) * (1 - ss(92, 98, f))
+        if sx < 0:
+            tg = Vector((-.13, .09, .74)).lerp(Vector((-.36, -.02 - .06 * math.sin(math.pi * f / STEP), .72)), walk).lerp(Vector((-.40, -.10, 1.0)), j)
+            return tg, Vector((-1, .6, -.2)), (0, 0, 0)
+        r = ss(34, 42, f) * (1 - ss(70, 78, f))
+        tg = Vector((.26, -.27, .72)).lerp(Vector((.24, -.42, .86)), r).lerp(Vector((.34, -.16, .94)), j)
+        tg = tg.lerp(Vector((.17, -.24, .76)), walk); tg += Vector((.004 * math.sin(f * 3.3), 0, .004 * math.sin(f * 4.1))) * (1 - ss(14, 18, f)); tg.z += .025 * math.sin(2 * math.pi * f / STEP) * walk
+        tx = 26 + 30 * r + 18 * j + 4 * math.sin(f * .3) * r; ty = 10 - 6 * r
+        ST['bq'] = (math.radians(.4 * tx), math.radians(.4 * ty), 0)
+        return tg, Vector((1, .35, -.5)), (math.radians(.6 * tx), math.radians(.6 * ty), 0)
+    sq = math.sin(math.pi * max(0, min(1, (f - 8) / 6)))
+    return TRP(f) + Vector((sx * (.11 - .01 * sq), -.08, .65)), Vector((sx * 1.0, .4, -.5)), (0, 0, 0)
+
+
 def seg(o, a, b, f):
     d = b - a; o.location = a; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = d.to_track_quat('Z', 'Y'); key(o, f)
 
@@ -388,7 +595,7 @@ def key(o, f):
 
 cam = bpy.data.objects.new('CAM', bpy.data.cameras.new('CAM')); C.objects.link(cam); S.camera = cam
 cam.data.sensor_fit = 'VERTICAL'; cam.data.sensor_height = 24; cam.data.lens = 37
-cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 1.6
+cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 2.6 if NEW else 1.6
 SLAM = 85 if MODE == 'hook' else (54 if MODE == 'peek' else -40)
 LOST_F = 66
 crumbs = []
@@ -398,9 +605,11 @@ for i in range(26):
 lost_pos = None
 for f in range(0, N + 2):
     p, h = P(f), H(f); hold = ss(36, 41, f) * (1 - ss(52, 56, f)); walk = 1 - hold
-    if MODE != 'hook': hold, walk = 1, 0
+    if MODE in ('peek', 'shirt'): hold, walk = 1, 0
+    elif NEW: hold, walk = 0, (ss(92, 96, f) if MODE == 'back' else 0)
     st = abs(math.sin(math.pi * f / STEP)); bob = .035 * st * walk
     humph = ss(47, 50, f) * (1 - ss(52, 55, f))
+    if NEW: humph = 0
     breathe = .006 * math.sin(f * .5)
     R.location = p; R.rotation_euler = (0, 0, h); key(R, f)
     side = .055 * math.sin(math.pi * f / STEP) * walk
@@ -408,9 +617,13 @@ for f in range(0, N + 2):
     B.location = (0, 0, -.03 + bob + breathe + .03 * humph); B.rotation_euler = (lean, side, 0); key(B, f)
     fw = .10 * walk * (1 + .6 * math.sin(2 * math.pi * f / STEP + 1)) + .22 * ss(38, 43, f) * (1 - ss(46, 50, f)) - .28 * humph
     sd = -.22 * math.sin(math.pi * f / STEP - .7) * walk
+    if NEW:
+        ln0, dz, fx, sdx, sjit = BODY(f)
+        B.location = (sjit[0], 0, -.03 + bob + breathe + dz); B.rotation_euler = (math.radians(7 * walk + ln0), side + sjit[1], 0); key(B, f)
+        fw = .10 * walk * (1 + .6 * math.sin(2 * math.pi * f / STEP + 1)) + fx; sd += sdx
     for k_, v_ in (('fwd', fw), ('side', sd)): SK[k_].value = v_; SK[k_].keyframe_insert('value', frame=f)
     t = .62; F.location = (sd * .3 * t * t, -fw * .3 * t * t, 0); F.rotation_euler = (fw * .3 * 2 * t / L * .8, sd * .3 * 2 * t / L, 0)
-    pv = Vector((0, 0, Z0 + L * t)); F.location += (pv - F.rotation_euler.to_matrix() @ pv) * ss(42, 46, f) * (1 - ss(56, 60, f))  # tilt around the face, not the feet
+    pv = Vector((0, 0, Z0 + L * t)); F.location += (pv - F.rotation_euler.to_matrix() @ pv) * (1 if NEW else ss(42, 46, f) * (1 - ss(56, 60, f)))  # tilt around the face, not the feet
     key(F, f)
     t = .40; SCF.location = (sd * .3 * t * t, -fw * .3 * t * t, 0); key(SCF, f)
     for q, tl in enumerate(tails): tl.rotation_euler = (math.radians(-10 - 14 * walk * math.sin(math.pi * f / STEP + q)), math.radians(16 * math.sin(math.pi * f / STEP + 1 + q) * walk + (9 if q else -5)), 0); key(tl, f)
@@ -424,15 +637,22 @@ for f in range(0, N + 2):
         lid.rotation_euler = (math.radians(-lerp(0, 1, op) * 120 + 62), 0, 0); lid.rotation_euler[1] = sx * -.16; key(lid, f)
         br.location = (sx * .078, -TH - .05, EZ + .088 - .022 * hold + .012 * st * walk + .02 * humph); br.rotation_euler = (0, sx * -math.radians(22 + 8 * hold - (52 * (1 - ss(33, 37, f)) if MODE == 'peek' else 0)), 0); key(br, f)
     mouth.scale = (1 + .15 * hold - .25 * humph,) * 3; mouth.keyframe_insert('scale', frame=f)
+    if NEW:
+        for sx, e, pu, lid, br in eyes:
+            px, pz, op, ba, bu = FACE(f, sx)
+            pu.location = (px, 0, pz); key(pu, f)
+            lid.rotation_euler = (math.radians(-op * 120 + 62), 0, 0); lid.rotation_euler[1] = sx * -.16; key(lid, f)
+            br.location = (sx * .078, -TH - .05, EZ + .088 + bu); br.rotation_euler = (0, sx * math.radians(ba), 0); key(br, f)
+        kx, kz = MOUTH(f); mouth.scale = (kx, kx, kz); mouth.keyframe_insert('scale', frame=f)
     BM = Matrix.Translation(B.location) @ B.rotation_euler.to_matrix().to_4x4()
     inv = Matrix.Rotation(-h, 3, 'Z')
     for k, sx in ((0, -1), (1, 1)):
         w, fh, sw = foot(f, k); ank = inv @ (w - p); ank.z = w.z + .07 + (.03 * math.sin(math.pi * sw) if sw else 0)
         tap = .05 * max(0, math.sin((f - 40) * 1.0)) * hold if sx > 0 else 0          # impatient foot tapping
-        ank.z += 0
+        ank.z += JL(f)
         hip = BM @ Vector((sx * .1, 0, Z0 - .01)); knee, ank2 = ik(hip, ank, TL, SL, Vector((sx * .25, -1, 0)))
         seg(limb['th', sx], hip, knee, f); seg(limb['shn', sx], knee, ank2, f); limb['kn', sx].location = knee; key(limb['kn', sx], f)
-        ft = limb['ft', sx]; ft.location = ank2; ft.rotation_euler = (math.radians(38 * math.sin(math.pi * sw) * (1 if sw < .5 else -.3)) - tap * 6, 0, fh - h + sx * .16); key(ft, f)
+        ft = limb['ft', sx]; ft.location = ank2; ft.rotation_euler = (math.radians(38 * math.sin(math.pi * sw) * (1 if sw < .5 else -.3)) - tap * 6, 0, fh - h + sx * (0 if NEW else .16)); key(ft, f)
         if sx > 0 and f == LOST_F: lost_pos = (w.copy(), fh)
         # arms
         sh = BM @ Vector((sx * .2 + sd * .06, 0, Z0 + L * .33))
@@ -441,9 +661,14 @@ for f in range(0, N + 2):
         else:
             tw = Vector((.31, -.17 * sg - .08, .80 + .06 * abs(sg))); th = Vector((.225, -.03, .74))
             tg = tw.lerp(th, hold)
-        el, hn = ik(sh, tg, UA, FA, Vector((sx * 1.0, .55, -.1)))
+        pole_ = Vector((sx * 1.0, .55, -.1))
+        if NEW: tg, pole_, hrot_ = ARM(f, sx, walk)
+        el, hn = ik(sh, tg, UA, FA, pole_)
         seg(limb['ua', sx], sh, el, f); seg(limb['fa', sx], el, hn, f); limb['el', sx].location = el; key(limb['el', sx], f)
         hd = limb['hd', sx]; hd.location = hn; hd.rotation_euler = (0, 0, 0) if sx < 0 else (0, math.radians(-50 * hold), 0); key(hd, f)
+        if NEW:
+            hd.rotation_euler = hrot_; key(hd, f)
+            if MODE == 'back' and sx > 0: BQ.rotation_euler = ST['bq']; key(BQ, f)
         if sx < 0:
             K.location = hn + Vector((0, -.015, -.035)); K.rotation_euler = (math.radians(9 * math.sin(math.pi * f / STEP - .9) * walk), math.radians(4 * walk * math.sin(math.pi * f / STEP)), math.radians(-32 - 22 * hold)); key(K, f)
     # door
@@ -452,7 +677,8 @@ for f in range(0, N + 2):
     if MODE == 'peek':
         dt = max(0, min(1, (f - 47) / (SLAM - 47))); ang = -56 * ss(5, 18, f) * (1 - dt ** 2)
         if f > SLAM: ang = -2.5 * math.exp(-(f - SLAM) * .8) * abs(math.sin((f - SLAM) * 1.5))
-    if MODE == 'shirt': ang = 0
+    if MODE in ('shirt', 'tree'): ang = 0
+    if MODE == 'back': ang = -100
     hinge.rotation_euler = (0, 0, math.radians(ang)); key(hinge, f)
     # camera: tracks, eases in on the look, shakes on the slam
     g = f - SLAM; sk = math.exp(-g * .33) if g >= 0 else 0
@@ -471,14 +697,44 @@ for f in range(0, N + 2):
             cam_t = ss(34, 38, f); pu.location = (lerp(.017, .001, cam_t), 0, lerp(.004, -.004, cam_t) - .016 * ss(20, 24, f) * (1 - cam_t)); key(pu, f)
             ld.rotation_euler = (math.radians(-lerp(0, 1, lerp(.42 + .1 * slump, 1, bl_)) * 120 + 62), q * .22, 0); key(ld, f)
             bw.rotation_euler = (0, q * math.radians(20 + 6 * sigh), 0); key(bw, f)
+    if MODE == 'back':
+        cam.location = (.32 + .01 * math.sin(f * .05), lerp(-2.5, -2.15, ss(0, 80, f)) - .55 * ss(84, 116, f), 1.28); look = Vector((.34, 1.9, 1.12))
+    if MODE == 'tree':
+        cam.location = (.32, lerp(-3.1, -2.85, ss(0, 80, f)), 1.24); look = Vector((.33, 1.0, 1.2))
+    if NEW: cam.data.dof.focus_distance = (Vector((p.x, p.y, 1.2)) - cam.location).length
     cam.rotation_euler = (look - cam.location).to_track_quat('-Z', 'Y').to_euler(); cam.rotation_euler[1] += .012 * sk * math.sin(g * 2.2); key(cam, f)
-    if MODE != 'shirt': cam.data.dof.focus_distance = lerp((p - cam.location).length, 6.2, ss(66, 82, f))
+    if MODE in ('hook', 'peek'): cam.data.dof.focus_distance = lerp((p - cam.location).length, 6.2, ss(66, 82, f))
     cam.data.dof.keyframe_insert('focus_distance', frame=f)
     nail.rotation_euler = (0, math.radians(-13 * (1 - math.exp(-g * .5) * math.cos(g * 1.1))) if g > 0 and MODE == 'hook' else (0 if MODE == 'hook' else math.radians(-13)), 0); key(nail, f)
     for i, b in enumerate(gar):
         b.rotation_euler = (0, (.5 if MODE == 'hook' else .2) * sk * math.sin(g * 1.7 + i), 0); key(b, f)
     for o, x, vx, vy, d0 in crumbs:
+        if NEW: o.location = (0, 0, -5); key(o, f); continue
         tt = max(0, (g - d0) / 30); o.location = (x + vx * tt, WY - .08 - vy * tt, max(.008, DH + .1 - 4.9 * tt * tt)) if g > d0 else (x, WY + .1, DH + .3); key(o, f)
+    if NEW:
+        TOP.location = (sd * .3 * .9025, -fw * .3 * .9025, zt0); TOP.rotation_euler = (fw * .3 * 2 * .95 / L * .8, sd * .3 * 2 * .95 / L, 0); key(TOP, f)
+    if MODE == 'back':
+        sf_ = dict(top=1 - ss(85, 88, f), cap=1 - .5 * ss(85, 90, f), sh=1 - .8 * ss(85, 91, f), sc=1 - .65 * ss(86, 93, f))
+        for o, bs, g_ in SNOW: o.scale = bs * sf_[g_]; o.keyframe_insert('scale', frame=f)
+        p85 = P(85)
+        for o, (lx, ly, lz), (vx, vy), d0, rr in FALL:
+            if f < 85 + d0: o.location = (0, 0, -5)
+            else:
+                tt = (f - 85 - d0) / 30; tl = math.sqrt(max(0, lz - rr) / 4.9); tc = min(tt, tl)
+                o.location = (p85.x + lx + vx * tc, p85.y + ly + vy * tc, max(rr, lz - 4.9 * tt * tt))
+            key(o, f)
+    if MODE == 'tree':
+        sq = math.sin(math.pi * max(0, min(1, (f - 8) / 6)))
+        TR.location = TRP(f) + Vector((0, 0, .34)); TR.scale = (1.25 * (1 + .03 * sq), 1.25 * (1 + .03 * sq), 1.25 * (1 - .05 * sq)); TR.rotation_euler = (0, math.radians(1.2) * math.sin((f - 66) * .25) * ss(66, 70, f), 0)
+        TR.keyframe_insert('location', frame=f); TR.keyframe_insert('scale', frame=f); TR.keyframe_insert('rotation_euler', frame=f)
+        tl_ = .3 * ss(48, 53, f) + .36 * ss(48, 53, f) * (1 - ss(58, 63, f)) + (.06 * math.sin((f - 63) * .8) * math.exp(-(f - 63) * .15) if f > 63 else 0)
+        STAR.rotation_euler = (0, tl_, 0); key(STAR, f)
+        vz = DZ(f) - DZ(f - 1); TAIL.rotation_euler = (0, math.radians(6 * math.sin(f * .33) - 300 * vz + 5 * math.sin(f * .7)), 0); key(TAIL, f)
+        for k in range(4):
+            on = 1 if ((f - 1) // 3 + k) % 4 < 2 else 0
+            inp = M['b%d' % k].node_tree.nodes['Principled BSDF'].inputs['Emission Strength']; inp.default_value = .3 + 4 * on; inp.keyframe_insert('default_value', frame=f)
+        for o, k, j in BULBS:
+            on = 1 if ((f - 1) // 3 + k) % 4 < 2 else 0; o.scale = (.011 * (1 + .4 * on), .011 * (1 + .4 * on), .015 * (1 + .4 * on)); o.keyframe_insert('scale', frame=f)
 # slipper comes off at the threshold and stays
 if MODE == 'hook': w, fh = lost_pos
 else: w, fh, LOST_F = Vector((.32, 0, 0)), math.radians(180), -20

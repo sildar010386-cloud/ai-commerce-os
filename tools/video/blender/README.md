@@ -18,3 +18,5 @@ Result: `content/ai/board_leaves_3d_v1.mp4` (sent to the owner's bot on 2026-12-
 Lesson: do the glow/blend step in ffmpeg in RGB (`format=gbrp`); `blend=screen` in YUV shifts the colours to pink.
 
 Full reel (2026-12-24): `MODE=shirt|peek scene.py ...` renders the sad wrinkled shirt (cloth from `shirt_sim.py`) and the board peeking through the door; `ov.py` title/plate, `snd2.py` sound, `build.py` assembles 480 frames (16 s). Subtitles in `build.py` are temporary until the owner's voice is laid on top.
+
+REEL-106 (2026-12-24): `MODE=back|tree scene.py` adds the board with snow and a bouquet, and the board holding a Christmas tree; assembly in `board/r106/build106.py`.
