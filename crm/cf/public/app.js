@@ -36,9 +36,9 @@ var S = {
   tab: 'orders', filter: 'all', q: '', period: 'week', contentDay: null,
   drawer: false, card: null, resetFor: null,
   admin: false, loaded: {}, errors: {},
-  data: { orders: [], products: [], finance: {}, content: [], users: [], settings: null, bot: null, numbers: [], targets: [], server: null, campaigns: [], adP: null, adSpend: null, fx: null },
+  data: { orders: [], products: [], finance: {}, content: [], users: [], settings: null, bot: null, numbers: [], targets: [], server: null, servers: [], campaigns: [], adP: null, adSpend: null, fx: null },
   adsDays: 14,
-  winDownloaded: false, // the Windows installer was downloaded in this session
+  winDownloaded: 0, // phone (1 or 2) whose Windows installer was downloaded in this session
   serverScript: '', // initialization script shown once after «Создать ключ подключения» (kept in memory only)
   chat: null, waConnected: false,
   dirty: false, loginError: '',
@@ -1290,7 +1290,7 @@ function sendTrackManual(o) {
 
 /* ---------- Inbox: chats ---------- */
 function freshChat() {
-  return { list: [], unreadTotal: 0, filter: 'all', q: '', openId: null, thread: null, draft: '', sending: false, loaded: false, error: '', seq: 0, sig: '', rec: null };
+  return { list: [], phones: [], unreadTotal: 0, filter: 'all', q: '', openId: null, thread: null, draft: '', sending: false, loaded: false, error: '', seq: 0, sig: '', rec: null };
 }
 var chatSearchTimer = null;
 var CHAT_FILTERS = [['all', 'Все'], ['unread', 'Непрочитанные'], ['target', 'Таргет'], ['organic', 'Органика'], ['old', 'Старые']];
@@ -1318,16 +1318,56 @@ function chatTime(iso) {
   return p.d + ' ' + MONTHS[p.m - 1];
 }
 
+/* ----- two phones: which one a chat answers through ----- */
+function chatPhones() { return (S.chat && S.chat.phones) || []; }
+function phoneOf(c) { return chatPhones().find(function (p) { return p.numberId === c.numberId; }) || null; }
+// «Телефон 1» / «Телефон 2» next to a chat, only when two phones are connected.
+function phoneTag(c) {
+  var p = chatPhones().length > 1 ? phoneOf(c) : null;
+  return p ? ' <span class="badge ptag">Телефон ' + esc(p.slot) + '</span>' : '';
+}
+var PROBLEM_TEXT = { banned: 'WhatsApp заблокировал этот номер', logged_out: 'номер отвязан от CRM' };
+function phonesNoticeHTML() {
+  return chatPhones().filter(function (p) { return p.problem; }).map(function (p) {
+    return '<div class="notice bad" role="alert"><b>Телефон ' + esc(p.slot) + ' (+' + esc(p.phone) + '): ' + PROBLEM_TEXT[p.problem] + '.</b> ' +
+      'Сообщения с него не приходят и не уходят. Подробности: Меню → Настройки → Подключение WhatsApp.</div>';
+  }).join('');
+}
+// «Отвечать с»: shown when two phones are connected. A phone that cannot send is listed but cannot be picked.
+function chatFromHTML(c) {
+  var list = chatPhones();
+  if (list.length < 2 || c.channel !== 'whatsapp') return '';
+  var opts = list.map(function (p) {
+    var bad = p.problem || p.status !== 'active';
+    return '<option value="' + esc(p.numberId) + '"' + (p.numberId === c.numberId ? ' selected' : '') + (bad ? ' disabled' : '') + '>Телефон ' + esc(p.slot) + ' · +' + esc(p.phone) +
+      (p.problem === 'banned' ? ' (заблокирован)' : p.problem ? ' (отвязан)' : p.status !== 'active' ? ' (выключен)' : '') + '</option>';
+  });
+  if (!phoneOf(c)) opts.unshift('<option value="" selected disabled>' + (c.numberLabel ? 'старый номер ' + esc(c.numberLabel) : 'выберите телефон') + '</option>');
+  return '<div class="row-flex"><label class="fs14 muted" for="chat-from">Отвечать с</label><select id="chat-from" class="chat-src">' + opts.join('') + '</select></div>';
+}
+async function chatSetNumber(value) {
+  var C = S.chat, id = C.openId;
+  if (id == null || !value) return;
+  try {
+    await api('POST', '/api/chats/' + id + '/number', { numberId: Number(value) });
+    toast('Ответы этому клиенту пойдут с выбранного телефона', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+  C.sig = '';
+  if (document.activeElement && document.activeElement.id === 'chat-from') document.activeElement.blur();
+  await chatsRefreshThread();
+  chatsLoadList();
+}
+
 function chatRowsHTML() {
   var C = S.chat;
   if (!C.loaded) return '<div class="empty">Загружаем…</div>';
   if (C.error) return '<div class="notice">Не загрузилось: ' + esc(C.error) + '</div>';
-  if (!C.list.length) return '<div class="empty">' + (C.q || C.filter !== 'all' ? 'Ничего не найдено.' : 'Чатов пока нет. Они появятся, когда клиенты напишут на подключённый номер WhatsApp.') + '</div>';
-  return C.list.map(function (c) {
+  if (!C.list.length) return phonesNoticeHTML() + '<div class="empty">' + (C.q || C.filter !== 'all' ? 'Ничего не найдено.' : 'Чатов пока нет. Они появятся, когда клиенты напишут на подключённый номер WhatsApp.') + '</div>';
+  return phonesNoticeHTML() + C.list.map(function (c) {
     return '<button type="button" class="crow' + (C.openId === c.id ? ' on' : '') + (c.unread ? ' unr' : '') + '" data-act="chat-open" data-id="' + c.id + '">' +
       '<span class="cr1"><b>' + esc(chatName(c)) + '</b><small>' + esc(chatTime(c.lastAt)) + '</small></span>' +
       '<span class="cr2"><span class="prev">' + esc(c.preview || '') + '</span>' + (c.unread ? '<span class="ubadge">' + esc(c.unread) + '</span>' : '') + '</span>' +
-      '<span class="cr3">' + chatSrcBadge(c) + (c.numberLabel ? ' <small>' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : '') + '</small>' : '') + '</span></button>';
+      '<span class="cr3">' + chatSrcBadge(c) + phoneTag(c) + (c.numberLabel ? ' <small>' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : '') + '</small>' : '') + '</span></button>';
   }).join('');
 }
 
@@ -1430,8 +1470,8 @@ function chatHeadHTML() {
     : '<button type="button" class="btn pri" data-act="chat-order">Оформить заказ</button>';
   return '<div class="row-flex"><button type="button" class="btn sm only-narrow" data-act="chat-back">&larr; Чаты</button>' +
     '<div class="grow1"><b>' + esc(chatName(c)) + '</b> <small>' + (c.name && c.phone ? '+' + esc(c.phone) : c.name && c.idKind === 'lid' ? 'номер скрыт WhatsApp' : '') + '</small><div>' + chatSrcBadge(c) +
-    (c.platform ? ' <small>' + esc(c.platform) + '</small>' : '') + (c.numberLabel ? ' <small>номер: ' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : c.numberStatus === 'off' ? ' (выключен)' : '') + '</small>' : '') + '</div></div></div>' +
-    '<div class="row-flex"><label class="sr" for="chat-src">Источник</label><select id="chat-src" class="chat-src">' + chatSourceOptions(c) + '</select>' + order + '</div>';
+    (c.platform ? ' <small>' + esc(c.platform) + '</small>' : '') + phoneTag(c) + (c.numberLabel ? ' <small>номер: ' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : c.numberStatus === 'off' ? ' (выключен)' : '') + '</small>' : '') + '</div></div></div>' +
+    '<div class="row-flex"><label class="sr" for="chat-src">Источник</label><select id="chat-src" class="chat-src">' + chatSourceOptions(c) + '</select>' + order + '</div>' + chatFromHTML(c);
 }
 var MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 var IMG_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 9"/></svg>';
@@ -1450,6 +1490,9 @@ function chatComposerHTML() {
   if (!th) return '';
   var c = th.chat, notes = '', qr = c.numberConnection === 'qr';
   if (!S.waConnected) notes += '<div class="notice">WhatsApp ещё не подключён: переписка видна, но отправить сообщение из CRM пока нельзя.</div>';
+  var ph = phoneOf(c), other = chatPhones().length > 1;
+  if (ph && ph.problem) notes += '<div class="notice bad"><b>Телефон ' + esc(ph.slot) + ': ' + PROBLEM_TEXT[ph.problem] + '.</b> ' +
+    (other ? 'Чтобы ответить с другого телефона, выберите его выше в «Отвечать с». Само это не произойдёт.' : 'Ответьте из приложения WhatsApp на телефоне.') + '</div>';
   if (c.numberStatus === 'blocked') notes += '<div class="notice">Номер, на который писал клиент, заблокирован. Ответьте из приложения WhatsApp или с запасного номера.</div>';
   else if (c.numberStatus === 'off') notes += '<div class="notice">Номер, на который писал клиент, выключен в настройках.</div>';
   var last = Date.parse(c.lastInboundAt || '');
@@ -1514,7 +1557,7 @@ async function chatsLoadList() {
   try {
     var d = await api('GET', '/api/chats' + qs);
     if (my !== C.seq) return;
-    C.list = d.chats || []; C.unreadTotal = d.unreadTotal || 0; C.error = '';
+    C.list = d.chats || []; C.unreadTotal = d.unreadTotal || 0; C.error = ''; C.phones = d.phones || [];
   } catch (e) {
     if (e.status === 401 || my !== C.seq) return;
     C.error = e.message;
@@ -1538,8 +1581,9 @@ async function chatsRefreshThread() {
   try {
     var d = await api('GET', '/api/chats/' + id);
     if (C.openId !== id) return;
-    var sig = JSON.stringify([d.messages.map(function (m) { return m.id + m.status; }), d.chat.traffic, d.chat.targetCode, d.chat.orderId, d.chat.numberStatus, d.chat.historyPending, d.chat.historyDone]);
-    C.thread = d;
+    var sig = JSON.stringify([d.messages.map(function (m) { return m.id + m.status; }), d.chat.traffic, d.chat.targetCode, d.chat.orderId, d.chat.numberStatus, d.chat.historyPending, d.chat.historyDone,
+      d.chat.numberId, (d.phones || []).map(function (p) { return [p.numberId, p.problem, p.status]; })]);
+    C.thread = d; C.phones = d.phones || [];
     if (sig !== C.sig) { C.sig = sig; if (S.tab === 'chats') chatsPaintMessages(); }
   } catch (e) { /* keep the old thread; the next poll retries */ }
 }
@@ -1553,7 +1597,7 @@ async function chatOpen(id) {
   try {
     var d = await api('GET', '/api/chats/' + id);
     if (C.openId !== id) return;
-    C.thread = d; C.sig = '';
+    C.thread = d; C.sig = ''; C.phones = d.phones || [];
     C.firstId = d.messages.length ? d.messages[0].id : null; C.firstOpen = id;
     chatsPaintThread();
     chatsCount();
@@ -1794,15 +1838,44 @@ function diagHTML(sv, d) {
     (sv && sv.lastError ? '<b class="neg">' + esc(sv.lastError) + '</b>' + (sv.lastErrorAt ? ' <small>(' + esc(fmtDate(sv.lastErrorAt)) + ')</small>' : '') : '<b class="pos">нет</b>') + '</div></div>';
   return h;
 }
-function waServerInner() {
-  var sv = S.data.server;
-  var h = '<div class="ws-status" id="ws-status">' + (sv ? serverStatusHTML(sv) : 'Загружаем…') + '</div>';
-  if (sv && sv.relinkPending && !sv.qr) h += '<div class="notice">Идёт переподключение: программа отвязывает старый номер и покажет QR-код (обычно до минуты).</div>';
-  if (sv && sv.qr) {
-    h += '<div class="qrbox"><img src="' + esc(sv.qr) + '" width="320" height="320" alt="QR-код для привязки WhatsApp">' +
-      '<div class="qrhint"><b>Отсканируйте QR-код телефоном</b><br>WhatsApp Business → ⋮ → Связанные устройства → Привязать устройство.<br>' +
+// One card per phone. Phone 1 keeps every option; phone 2 is the Windows program installed next to it on the same laptop.
+function waSlot(n) { return (S.data.servers || [])[n - 1] || null; }
+var WS_PROBLEM = {
+  banned: '<b>WhatsApp заблокировал этот номер.</b> Сообщения с него не приходят и не уходят. Подайте апелляцию в приложении WhatsApp или нажмите «Переподключить на другой номер».',
+  logged_out: '<b>Этот номер отвязан от CRM.</b> Сообщения с него не приходят и не уходят. Отсканируйте QR-код этим телефоном или нажмите «Переподключить на другой номер».'
+};
+function wsStateHTML(sv) {
+  var h = '<div class="ws-status">' + (sv ? serverStatusHTML(sv) : 'Загружаем…') + '</div>';
+  if (!sv) return h;
+  var slot = esc(sv.slot);
+  if (sv.problem) h += '<div class="notice bad" role="alert">' + WS_PROBLEM[sv.problem] + '</div>';
+  if (sv.installed && sv.state === 'open' && !sv.phone && sv.lastError) h += '<div class="notice bad" role="alert"><b>' + esc(sv.lastError) + '</b></div>';
+  if (sv.relinkPending && !sv.qr) h += '<div class="notice">Идёт переподключение: программа отвязывает старый номер и покажет QR-код (обычно до минуты).</div>';
+  if (sv.qr) {
+    h += '<div class="qrbox"><img src="' + esc(sv.qr) + '" width="320" height="320" alt="QR-код для привязки телефона ' + slot + '">' +
+      '<div class="qrhint"><b>Отсканируйте QR-код ' + (sv.slot === 2 ? 'вторым телефоном' : 'телефоном') + '</b><br>WhatsApp Business → ⋮ → Связанные устройства → Привязать устройство.<br>' +
       '<small>Код обновляется сам, страницу перезагружать не нужно.</small></div></div>';
   }
+  return h;
+}
+function wsButton(act, slot, text, cls, off) {
+  return '<div class="row-flex"><button type="button" class="btn' + (cls ? ' ' + cls : '') + '" data-act="' + act + '" data-slot="' + slot + '"' + (off ? ' disabled' : '') + '>' + text + '</button></div>';
+}
+function wsDownloadedHTML(sv, slot) {
+  return S.winDownloaded === slot && !(sv && sv.online) ? '<div class="notice"><b>Файл скачан.</b> Откройте его из папки «Загрузки» двойным щелчком. Когда установщик напишет «Готово», здесь появится QR-код.</div>' : '';
+}
+function wsReloadHTML(sv, slot) {
+  return '<div class="ws-opt"><div class="ws-opt-h">Старые чаты из телефона</div>' +
+    '<div class="muted fs14">WhatsApp отдаёт список старых чатов только один раз, в момент привязки (как при входе в WhatsApp Web). Если они не появились, нажмите кнопку: программа заново привяжется к <b>тому же</b> телефону, покажет новый QR-код, а после сканирования загрузит старые чаты. Номер для ссылок /wa не меняется.</div>' +
+    wsButton('ws-reload', slot, 'Загрузить старые чаты заново', '', !(sv && sv.installed)) + '</div>';
+}
+function wsToolsHTML(sv, slot) {
+  var off = !(sv && sv.installed);
+  return wsButton('ws-update', slot, 'Обновить программу сейчас', '', off) + wsButton('ws-relink', slot, 'Переподключить на другой номер', 'dng', off);
+}
+function wsPhone1HTML() {
+  var sv = waSlot(1);
+  var h = '<div class="card col14 ws-card" id="ws-phone1"><div class="ws-card-h">Телефон 1</div>' + wsStateHTML(sv);
   // Option 1: this Windows computer
   h += '<div class="ws-opt"><div class="ws-opt-h">На этом компьютере (Windows)</div>' +
     '<div class="muted fs14">Подойдёт, если сервера нет: подключение работает на вашем ноутбуке. Права администратора не нужны, ставится только для вашего пользователя Windows.</div>' +
@@ -1812,8 +1885,7 @@ function waServerInner() {
     '<div class="muted fs14">Что произойдёт: установщик скачает нужные программы в папку %LOCALAPPDATA%\\BikasWhatsApp, настроит автозапуск при входе в Windows и запустит подключение. ' +
     '<b>Ноутбук должен быть включён и в интернете, иначе сообщения не дойдут до CRM:</b> ночью, пока он выключен, WhatsApp хранит сообщения и отдаёт их при следующем включении. ' +
     'Файл содержит секретный ключ: никому его не отправляйте. Повторный запуск файла обновляет и чинит установку, сохранённый вход в WhatsApp не удаляется.</div>' +
-    (S.winDownloaded && !(sv && sv.online) ? '<div class="notice"><b>Файл скачан.</b> Откройте его из папки «Загрузки» двойным щелчком. Когда установщик напишет «Готово», здесь появится QR-код.</div>' : '') +
-    '<div class="row-flex"><button type="button" class="btn' + (sv && sv.installed ? '' : ' pri') + '" data-act="ws-win">Скачать установщик для Windows</button></div></div>';
+    wsDownloadedHTML(sv, 1) + wsButton('ws-win', 1, 'Скачать установщик для Windows', sv && sv.installed ? '' : 'pri') + '</div>';
   // Option 2: Linux server
   h += '<div class="ws-opt"><div class="ws-opt-h">На сервере (Linux)</div>' +
     '<div class="muted fs14">Для небольшого бесплатного сервера, который работает круглосуточно (Google Cloud, Oracle).</div>';
@@ -1823,29 +1895,46 @@ function waServerInner() {
       '<small>Вставьте скрипт в настройки сервера. Google Cloud: Compute Engine → ваша машина → Изменить → «Автоматизация» → «Скрипт запуска» (Startup script). Oracle Cloud: Create instance → Show advanced options → Management → Initialization script. Скрипт безопасно запускается при каждой загрузке сервера. Установка занимает несколько минут, потом здесь появится QR-код.</small></div>' +
       '<div class="row-flex"><button type="button" class="btn pri" data-act="ws-copy">Скопировать скрипт</button><button type="button" class="btn" data-act="ws-hide">Скрыть скрипт</button></div>';
   }
-  h += '<div class="row-flex"><button type="button" class="btn" data-act="ws-key">Создать ключ подключения</button></div></div>';
-  h += '<div class="ws-opt"><div class="ws-opt-h">Старые чаты из телефона</div>' +
-    '<div class="muted fs14">WhatsApp отдаёт список старых чатов только один раз, в момент привязки (как при входе в WhatsApp Web). Если они не появились, нажмите кнопку: программа заново привяжется к <b>тому же</b> телефону, покажет новый QR-код, а после сканирования загрузит старые чаты. Номер для ссылок /wa не меняется.</div>' +
-    '<div class="row-flex"><button type="button" class="btn" data-act="ws-reload"' + (sv && sv.installed ? '' : ' disabled') + '>Загрузить старые чаты заново</button></div></div>';
-  h += diagHTML(sv, S.data.diag);
-  h += '<div class="row-flex"><button type="button" class="btn" data-act="ws-update"' + (sv && sv.installed ? '' : ' disabled') + '>Обновить программу сейчас</button></div>';
-  h += '<div class="row-flex"><button type="button" class="btn dng" data-act="ws-relink"' + (sv && sv.installed ? '' : ' disabled') + '>Переподключить на другой номер</button></div>';
-  return h;
+  h += wsButton('ws-key', 1, 'Создать ключ подключения') + '</div>';
+  return h + wsReloadHTML(sv, 1) + wsToolsHTML(sv, 1) + '</div>';
+}
+function wsPhone2HTML() {
+  var sv = waSlot(2), one = waSlot(1);
+  var h = '<div class="card col14 ws-card" id="ws-phone2"><div class="ws-card-h">Телефон 2</div>';
+  if (!sv || !sv.installed) {
+    h += '<div class="muted fs14">Второй рабочий телефон в той же CRM. Первый телефон продолжает работать как раньше.</div>' +
+      '<ol class="ws-steps">' + (one && one.installed ? '<li>Сначала на карточке «Телефон 1» нажмите «Обновить программу сейчас» и подождите 2–3 минуты.</li>' : '') +
+      '<li>Нажмите «Скачать программу для второго телефона» и сохраните файл <b>BikasWhatsApp2-setup.cmd</b>.</li>' +
+      '<li>Запустите его двойным щелчком на том же ноутбуке и дождитесь «Готово» (2–5 минут).</li>' +
+      '<li>Отсканируйте QR-код, который появится здесь, вторым телефоном.</li></ol>';
+  } else {
+    h += wsStateHTML(sv) + '<div class="muted fs14">Программа второго телефона стоит в папке %LOCALAPPDATA%\\BikasWhatsApp2, ярлык на рабочем столе «Bikas WhatsApp 2».</div>';
+  }
+  h += wsDownloadedHTML(sv, 2) + wsButton('ws-win', 2, 'Скачать программу для второго телефона', sv && sv.installed ? '' : 'pri', !sv);
+  if (sv && sv.installed) {
+    h += wsReloadHTML(sv, 2) + wsToolsHTML(sv, 2);
+    if (sv.lastError && sv.phone) h += '<div class="muted fs14">Последняя ошибка программы: <b class="neg">' + esc(sv.lastError) + '</b></div>';
+  }
+  return h + '</div>';
+}
+function waServerInner() {
+  return '<div class="ws-cards">' + wsPhone1HTML() + wsPhone2HTML() + '</div>' + (S.data.server ? '<div class="card col14">' + diagHTML(S.data.server, S.data.diag) + '</div>' : '');
 }
 function waServerHTML() {
   if (!S.admin) return '';
-  return '<div class="h1">Подключение WhatsApp</div><div class="card col14"><div class="muted fs14">Программа-подключение держит один номер WhatsApp (как «Связанное устройство», по QR-коду, как WhatsApp Web) и передаёт сообщения в CRM. Выберите, где она будет работать. ' +
-    'Номер заблокировали? Нажмите «Переподключить на другой номер» и отсканируйте QR-код другим телефоном: все ссылки /wa переключатся на новый номер.</div>' +
-    '<div class="col14" id="ws-box">' + waServerInner() + '</div></div>';
+  return '<div class="h1">Подключение WhatsApp</div><div class="muted fs14">К CRM можно подключить два телефона сразу: все чаты будут в одном списке. Программа держит номер как «Связанное устройство» (по QR-коду, как WhatsApp Web) и передаёт сообщения в CRM. ' +
+    'Клиент получает ответ с того номера, на который писал.</div>' +
+    '<div class="col14" id="ws-box">' + waServerInner() + '</div>';
 }
 function paintServer() { var el = $('#ws-box'); if (el) el.innerHTML = waServerInner(); }
 async function serverRefresh() {
   if (!S.auth || !S.admin) return;
-  try { var d = await api('GET', '/api/wa-server'); S.data.server = d.server; S.data.diag = d.diag || null; S.loaded.server = true; paintServer(); } catch (e) { /* the next tick retries */ }
+  try { var d = await api('GET', '/api/wa-server'); S.data.server = d.server; S.data.servers = d.servers || [d.server]; S.data.diag = d.diag || null; S.loaded.server = true; paintServer(); } catch (e) { /* the next tick retries */ }
 }
 function serverFast() {
-  var sv = S.data.server;
-  return !!sv && sv.installed && (sv.relinkPending || ['qr', 'logged_out', 'connecting', 'closed', 'replaced'].indexOf(sv.state) >= 0 || !sv.lastSeenAt);
+  return (S.data.servers || []).some(function (sv) {
+    return sv.installed && (sv.relinkPending || ['qr', 'logged_out', 'connecting', 'closed', 'replaced'].indexOf(sv.state) >= 0 || !sv.lastSeenAt);
+  });
 }
 
 /* ---------- Inbox: settings sections (admin) ---------- */
@@ -1929,7 +2018,7 @@ var LOADERS = {
   bot: ['GET', '/api/bot', function (d) { S.data.bot = d.bot || null; }],
   numbers: ['GET', '/api/wa-numbers', function (d) { S.data.numbers = d.numbers || []; }],
   targets: ['GET', '/api/targets', function (d) { S.data.targets = d.targets || []; }],
-  server: ['GET', '/api/wa-server', function (d) { S.data.server = d.server || null; S.data.diag = d.diag || null; }],
+  server: ['GET', '/api/wa-server', function (d) { S.data.server = d.server || null; S.data.servers = d.servers || (d.server ? [d.server] : []); S.data.diag = d.diag || null; }],
   campaigns: ['GET', '/api/ads/campaigns', function (d) { S.data.campaigns = d.campaigns || []; }],
   fx: ['GET', '/api/fx', function (d) { S.data.fx = d; }]
 };
@@ -2017,7 +2106,7 @@ function goLogin() {
 }
 function resetSession() {
   S.auth = false; S.user = null; S.admin = false; S.loaded = {}; S.errors = {}; S.card = null; S.drawer = false; S.kz = null;
-  S.data = { orders: [], products: [], finance: {}, content: [], users: [], settings: null, bot: null, numbers: [], targets: [], campaigns: [], adP: null, adSpend: null, fx: null };
+  S.data = { orders: [], products: [], finance: {}, content: [], users: [], settings: null, bot: null, numbers: [], targets: [], server: null, servers: [], campaigns: [], adP: null, adSpend: null, fx: null };
   S.chat = freshChat();
   $('#card-root').innerHTML = '';
   renderAll();
@@ -2147,7 +2236,7 @@ var ACTIONS = {
   'rec-send': function () { recSend(); },
   'chat-attach': function () { var f = document.getElementById('chat-img'); if (f) f.click(); },
   'ws-key': async function () {
-    var sv = S.data.server;
+    var sv = waSlot(1);
     if (sv && sv.installed && !window.confirm('Создать новый ключ? Старый ключ сразу перестанет работать: сервер придётся установить заново (или обновить в нём ключ). Продолжить?')) return;
     try {
       var d = await api('POST', '/api/wa-server/key', {});
@@ -2157,46 +2246,49 @@ var ACTIONS = {
       var el = document.getElementById('ws-script'); if (el) el.scrollIntoView({ block: 'center' });
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
   },
-  'ws-win': async function () {
-    var sv = S.data.server;
+  'ws-win': async function (t) {
+    var slot = Number(t.dataset.slot) || 1, sv = waSlot(slot);
     if (sv && sv.installed && !window.confirm('Создать новый ключ и скачать установщик? Старый ключ сразу перестанет работать: уже установленное подключение (на другом компьютере или сервере) придётся поставить заново новым файлом. Продолжить?')) return;
     try {
       var res;
-      try { res = await fetch('/api/wa-server/windows-installer', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
+      try { res = await fetch('/api/wa-server/windows-installer', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slot: slot }) }); }
       catch (e) { throw new Error('нет связи с сервером'); }
       if (res.status === 401) { goLogin(); return; }
       if (!res.ok) { var er = null; try { er = await res.json(); } catch (x) { er = null; } throw new Error((er && er.error) || ('ошибка ' + res.status)); }
       var blob = new Blob([await res.blob()], { type: 'application/octet-stream' });
       var a = document.createElement('a'), u = URL.createObjectURL(blob);
-      a.href = u; a.download = 'BikasWhatsApp-setup.cmd'; a.style.display = 'none';
+      a.href = u; a.download = (slot === 2 ? 'BikasWhatsApp2-setup.cmd' : 'BikasWhatsApp-setup.cmd'); a.style.display = 'none';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
-      S.winDownloaded = true; S.serverScript = '';
+      S.winDownloaded = slot; S.serverScript = '';
       await serverRefresh(); paintServer();
       toast('Установщик скачан. Откройте его двойным щелчком.', 'ok');
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
   },
   'ws-copy': function () { copyText(S.serverScript, 'Скрипт скопирован', 'ws-script'); },
   'ws-hide': function () { S.serverScript = ''; paintServer(); },
-  'ws-reload': async function () {
-    if (!window.confirm('Загрузить старые чаты заново?\n\nПрограмма отвяжется от WhatsApp и покажет новый QR-код. Отсканируйте его ТЕМ ЖЕ телефоном (WhatsApp Business → Связанные устройства → Привязать устройство). Старые чаты загрузятся за несколько минут, сообщения и ссылки /wa останутся как есть. Пока идёт переподключение (1–2 минуты), новые сообщения придут чуть позже.')) return;
+  'ws-reload': async function (t) {
+    var slot = Number(t.dataset.slot) || 1;
+    if (!window.confirm('Телефон ' + slot + ': загрузить старые чаты заново?\n\nПрограмма отвяжется от WhatsApp и покажет новый QR-код. Отсканируйте его ТЕМ ЖЕ телефоном (WhatsApp Business → Связанные устройства → Привязать устройство). Старые чаты загрузятся за несколько минут, сообщения и ссылки /wa останутся как есть. Пока идёт переподключение (1–2 минуты), новые сообщения придут чуть позже.')) return;
     try {
-      await api('POST', '/api/wa-server/reload-history', {});
+      await api('POST', '/api/wa-server/reload-history', { slot: slot });
       toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
   },
-  'ws-update': async function () {
+  'ws-update': async function (t) {
+    var slot = Number(t.dataset.slot) || 1;
     try {
-      await api('POST', '/api/wa-server/update', {});
+      await api('POST', '/api/wa-server/update', { slot: slot });
       toast('Команда отправлена: программа обновится в течение 1–2 минут', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
   },
-  'ws-relink': async function () {
-    if (!window.confirm('Переподключить на другой номер?\n\nТекущий номер будет отвязан от сервера, появится QR-код. После сканирования другим телефоном все ссылки /wa и /wa/<код> переключатся на новый номер.')) return;
+  'ws-relink': async function (t) {
+    var slot = Number(t.dataset.slot) || 1;
+    if (!window.confirm('Телефон ' + slot + ': переподключить на другой номер?\n\nЕго текущий номер будет отвязан, появится QR-код. Если ссылки /wa вели на этот номер, после сканирования они переключатся на новый. Другой телефон это не затронет.')) return;
     try {
-      await api('POST', '/api/wa-server/relink', {});
+      await api('POST', '/api/wa-server/relink', { slot: slot });
       toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
@@ -2301,6 +2393,7 @@ document.addEventListener('change', function (e) {
   if (!S.auth) return;
   if (t.id === 'kz-file') { kzLoadFile(t); return; }
   if (t.id === 'chat-src') { chatSetSource(t.value); return; }
+  if (t.id === 'chat-from') { chatSetNumber(t.value); return; }
   if (t.id === 'chat-img') { var pf = t.files && t.files[0]; t.value = ''; if (pf) chatSendImage(pf); return; }
   if (t.dataset && t.dataset.wan) {
     var wp = {}; wp[t.dataset.k] = t.value.trim();

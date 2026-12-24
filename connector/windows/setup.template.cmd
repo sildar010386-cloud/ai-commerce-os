@@ -19,16 +19,21 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
 # Filled in by the CRM when the file is downloaded.
 $CrmUrl = '__CRM_URL__'
 $Token = '__CONNECTOR_TOKEN__'
+# 1 = the first phone, 2 = the second phone on the same computer (the CRM changes this line when the file is downloaded).
+# Phone 2 has its own folder, settings, WhatsApp session, autostart, shortcut and ports; nothing is shared with phone 1.
+$Slot = 1
 
 $NodeVersion = '20.20.2'
 $Repo = 'sildar010386-cloud/ai-commerce-os'
 $Branch = 'claude/practical-mendel-vjtsd5'
-$TaskName = 'BikasWhatsApp'
-$Root = Join-Path $env:LOCALAPPDATA 'BikasWhatsApp'
+$Name = 'BikasWhatsApp'
+if ($Slot -eq 2) { $Name = 'BikasWhatsApp2' }
+$TaskName = $Name
+$Root = Join-Path $env:LOCALAPPDATA $Name
 $NodeDir = Join-Path $Root 'node'
 $NodeExe = Join-Path $NodeDir 'node.exe'
 $Launcher = Join-Path $Root 'launcher.vbs'
-$StartupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'BikasWhatsApp.vbs'
+$StartupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) ($Name + '.vbs')
 $Utf8Bom = New-Object System.Text.UTF8Encoding($true)
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
@@ -40,8 +45,8 @@ function Get-BikasProcs {
   # install folder (ExecutablePath) counts, whatever its command line, plus the wscript launcher (found by its command line).
   $rootSlash = $Root.TrimEnd('\') + '\'
   return @(Get-CimInstance Win32_Process | Where-Object {
-    ($_.Name -eq 'node.exe' -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($rootSlash, [StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0))) -or
-    ($_.Name -eq 'wscript.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    ($_.Name -eq 'node.exe' -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($rootSlash, [StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.IndexOf($rootSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0))) -or
+    ($_.Name -eq 'wscript.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($rootSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0)
   })
 }
 function Stop-Bikas {
@@ -58,7 +63,7 @@ function Stop-Bikas {
 }
 
 function Test-Running {
-  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('supervisor.js', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('supervisor.js', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.IndexOf($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 })
   return ($procs.Count -gt 0)
 }
 
@@ -117,11 +122,14 @@ function Install-Code {
   & $NodeExe $bootFile install $Root --force
   if ($LASTEXITCODE -ne 0) { throw 'Не получилось скачать и установить программу подключения. Проверьте интернет и запустите файл ещё раз.' }
   if (-not (Test-Path -LiteralPath (Join-Path $Root 'app\src\supervisor.js'))) { throw 'Программа подключения установлена не полностью.' }
+  # A program version that does not know about a second phone would take the place of phone 1 in helper files: stop here.
+  if ($Slot -eq 2 -and -not (Select-String -LiteralPath (Join-Path $Root 'app\src\config.js') -Pattern 'slotOfHome' -Quiet)) { throw 'Программа для второго телефона ещё не выложена. Попробуйте позже или напишите разработчику.' }
 }
 
 function Write-Config {
   $cfg = Join-Path $Root 'config.env'
   $text = "CRM_URL=" + $CrmUrl + "`r`nCONNECTOR_TOKEN=" + $Token + "`r`nBIKAS_AUTOUPDATE=1`r`n"
+  if ($Slot -eq 2) { $text += "BIKAS_LOCK_PORT=47663`r`nBIKAS_INSTANCE_PORT=47664`r`n" }
   [IO.File]::WriteAllText($cfg, $text, $Utf8NoBom)
   # readable only by this Windows user
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -133,18 +141,19 @@ $ToolsPs1 = @'
 param([string]$Action)
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-$Root = Join-Path $env:LOCALAPPDATA 'BikasWhatsApp'
-$TaskName = 'BikasWhatsApp'
+$Name = 'BikasWhatsApp'
+$Root = Join-Path $env:LOCALAPPDATA $Name
+$TaskName = $Name
 $Launcher = Join-Path $Root 'launcher.vbs'
-$StartupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'BikasWhatsApp.vbs'
+$StartupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) ($Name + '.vbs')
 
 function Get-BikasProcs {
   # Killing a parent does not kill its child on Windows, so a connector can outlive its supervisor: every node.exe that RUNS FROM the
   # install folder (ExecutablePath) counts, whatever its command line, plus the wscript launcher (found by its command line).
   $rootSlash = $Root.TrimEnd('\') + '\'
   return @(Get-CimInstance Win32_Process | Where-Object {
-    ($_.Name -eq 'node.exe' -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($rootSlash, [StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0))) -or
-    ($_.Name -eq 'wscript.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    ($_.Name -eq 'node.exe' -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($rootSlash, [StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.IndexOf($rootSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0))) -or
+    ($_.Name -eq 'wscript.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($rootSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0)
   })
 }
 function Stop-Bikas {
@@ -160,7 +169,7 @@ function Stop-Bikas {
   }
 }
 function Test-Running {
-  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('supervisor.js', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('supervisor.js', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.IndexOf($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 })
   return ($procs.Count -gt 0)
 }
 function Start-Bikas {
@@ -190,6 +199,7 @@ elseif ($Action -eq 'start') {
 elseif ($Action -eq 'uninstall') {
   Write-Host 'Будет удалено подключение WhatsApp к CRM с этого компьютера: программа, автозапуск и сохранённый вход в WhatsApp.' -ForegroundColor Yellow
   Write-Host 'Сообщения и чаты в CRM остаются. Подключить заново можно, скачав установщик в CRM.'
+  Write-Host ('Удаляется только эта папка: ' + $Root)
   $a = Read-Host 'Чтобы удалить, введите слово ДА и нажмите Enter (любой другой ответ отменит удаление)'
   if (@('ДА', 'DA', 'YES', 'Y') -notcontains $a.Trim().ToUpper()) { Write-Host 'Отменено. Ничего не удалено.' }
   else {
@@ -218,12 +228,15 @@ function Write-Support {
     '  WScript.Sleep 10000' + "`r`n" +
     'Loop' + "`r`n"
   [IO.File]::WriteAllText($Launcher, $vbs, [Text.Encoding]::Unicode)
-  [IO.File]::WriteAllText((Join-Path $Root 'tools.ps1'), ($ToolsPs1 -replace "`r?`n", "`r`n"), $Utf8Bom)
+  $tools = $ToolsPs1.Replace("`$Name = 'BikasWhatsApp'", "`$Name = '" + $Name + "'")
+  [IO.File]::WriteAllText((Join-Path $Root 'tools.ps1'), ($tools -replace "`r?`n", "`r`n"), $Utf8Bom)
+  $tempName = 'bikas-tools.ps1'
+  if ($Slot -eq 2) { $tempName = 'bikas-tools2.ps1' }
   $names = @{ 'stop' = 'Остановить.cmd'; 'start' = 'Запустить.cmd'; 'uninstall' = 'Удалить.cmd' }
   foreach ($k in $names.Keys) {
     $cmd = '@echo off' + "`r`n" +
-      'copy /y "%~dp0tools.ps1" "%TEMP%\bikas-tools.ps1" >nul' + "`r`n" +
-      'powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\bikas-tools.ps1" ' + $k + "`r`n" +
+      'copy /y "%~dp0tools.ps1" "%TEMP%\' + $tempName + '" >nul' + "`r`n" +
+      'powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\' + $tempName + '" ' + $k + "`r`n" +
       'pause' + "`r`n"
     [IO.File]::WriteAllText((Join-Path $Root $names[$k]), $cmd, [Text.Encoding]::ASCII)
   }
@@ -252,6 +265,7 @@ function Register-Autostart {
 try {
   Write-Host ''
   Write-Host 'Установка подключения WhatsApp для CRM Bikas' -ForegroundColor White
+  if ($Slot -eq 2) { Write-Host 'ВТОРОЙ ТЕЛЕФОН (первый продолжает работать как раньше)' -ForegroundColor White }
   Write-Host 'Папка установки: ' $Root
   if (-not [Environment]::Is64BitOperatingSystem) { throw 'Нужна 64-разрядная Windows 10 или 11.' }
   if ($PSVersionTable.PSVersion.Major -lt 5) { throw 'Нужна Windows 10 или 11 (устаревший PowerShell).' }
@@ -292,7 +306,8 @@ try {
   if (-not $ok) { throw 'Подключение не запустилось. Посмотрите файл connector.log в папке установки.' }
 
   Write-Host ''
-  Write-Host 'Готово. Откройте CRM → Настройки → Подключение WhatsApp и отсканируйте QR-код' -ForegroundColor Green
+  if ($Slot -eq 2) { Write-Host 'Готово. Откройте CRM → Настройки → Подключение WhatsApp → «Телефон 2» и отсканируйте QR-код ВТОРЫМ телефоном' -ForegroundColor Green }
+  else { Write-Host 'Готово. Откройте CRM → Настройки → Подключение WhatsApp и отсканируйте QR-код' -ForegroundColor Green }
   Write-Host ''
   Write-Host 'Важно: пока ноутбук включён и есть интернет, сообщения приходят в CRM. Когда он выключен, WhatsApp хранит их и отдаёт при следующем включении.'
   Write-Host ('В папке ' + $Root + ' есть файлы «Остановить.cmd», «Запустить.cmd» и «Удалить.cmd».')

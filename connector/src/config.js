@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { slotOfHome } from './update.js';
 
 export function parseEnvFile(text) {
   const out = {};
@@ -29,6 +30,8 @@ export function loadConfig(env = process.env, { platform = process.platform, rea
   try { fileVals = parseEnvFile(readFile(envFile)); } catch (e) { /* no file: the environment has to be enough */ }
   const get = (k) => (env[k] !== undefined && env[k] !== '' ? env[k] : fileVals[k]);
   const stateDir = get('STATE_DIR') || (home ? P.join(home, 'data') : '/var/lib/bikas-connector');
+  // The second phone's install (folder BikasWhatsApp2) has its own ports, so both programs can run on one computer.
+  const second = slotOfHome(home) === 2;
   return {
     platform, home, envFile, fileVals,
     crmUrl: get('CRM_URL') || '',
@@ -40,7 +43,7 @@ export function loadConfig(env = process.env, { platform = process.platform, rea
     appDir: home ? P.join(home, 'app') : '',
     autoUpdate: get('BIKAS_AUTOUPDATE') === '1',
     watchdogMinutes: Math.max(1, Number(get('WATCHDOG_MINUTES')) || 5),
-    lockPort: Number(get('BIKAS_LOCK_PORT')) || 47653,
-    instancePort: Number(get('BIKAS_INSTANCE_PORT')) || 47654
+    lockPort: Number(get('BIKAS_LOCK_PORT')) || (second ? 47663 : 47653),
+    instancePort: Number(get('BIKAS_INSTANCE_PORT')) || (second ? 47664 : 47654)
   };
 }

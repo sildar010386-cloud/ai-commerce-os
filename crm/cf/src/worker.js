@@ -1599,7 +1599,9 @@ async function processWaEvent(env, ctx, ev) {
     'last_preview = CASE WHEN ?2 >= last_message_at THEN ?3 ELSE last_preview END, ' +
     "last_inbound_at = CASE WHEN ?4 = 'in' AND ?2 > last_inbound_at THEN ?2 ELSE last_inbound_at END, " +
     'unread = unread + ?5, ' +
-    'number_id = CASE WHEN ?6 = 1 AND ?7 IS NOT NULL THEN ?7 ELSE COALESCE(number_id, ?7) END, ' +
+    // Replies leave through the number the client last wrote to: a newer inbound message switches it, a delayed older one (from
+    // the other phone) does not. Echoes and history never switch (live = false).
+    "number_id = CASE WHEN ?6 = 1 AND ?7 IS NOT NULL AND ?4 = 'in' AND ?2 >= last_inbound_at THEN ?7 ELSE COALESCE(number_id, ?7) END, " +
     "wa_jid = CASE WHEN ?10 != '' THEN ?10 ELSE wa_jid END, " +
     'updated_at = ?8 WHERE id = ?9'
   ).bind(ev.profileName || '', ts, preview, ev.direction, live ? 1 : 0, live ? 1 : 0, number ? number.id : null, nowIso(), contact.id, ev.chatJid || '').run();
@@ -2048,10 +2050,45 @@ async function chatNumber(env, c) {
 }
 
 // The linked-device connector row when it is the one that serves this number (token created, logged in with this very number).
+// With two phones a slot that is really linked wins over one that still remembers the number after a logout.
 async function boundConnector(env, num) {
-  if (num.connection !== 'qr') return null;
-  const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();
-  return row && row.token_hash && row.phone === num.phone ? row : null;
+  if (num.connection !== 'qr' || !num.phone) return null;
+  return env.DB.prepare(
+    `SELECT * FROM connector WHERE phone = ? AND token_hash != '' ORDER BY CASE WHEN state IN (${LINKED_STATES_SQL}) THEN 0 ELSE 1 END, id LIMIT 1`
+  ).bind(num.phone).first();
+}
+
+// The linked phones in slot order: what the chats page needs to show «Телефон 1 / Телефон 2» and the «Отвечать с» choice.
+async function linkedPhones(env) {
+  const { results } = await env.DB.prepare(
+    'SELECT c.id AS slot, c.state, c.phone, c.last_seen_at, n.id AS number_id, n.label, n.status FROM connector c ' +
+    "JOIN wa_numbers n ON n.phone = c.phone WHERE c.token_hash != '' AND c.phone != '' ORDER BY c.id"
+  ).all();
+  return (results || []).map((r) => {
+    const seen = Date.parse(r.last_seen_at || '');
+    return { slot: r.slot, numberId: r.number_id, phone: r.phone, label: r.label || '', status: r.status, state: r.state || '',
+      online: !!seen && Date.now() - seen <= CONNECTOR_STALE_MS, problem: phoneProblem(r) };
+  });
+}
+// 'banned' | 'logged_out' | '' for a connector row that has a phone. 'qr' with a remembered phone = that phone is not linked now.
+const phoneProblem = (r) => (!r.phone ? '' : r.state === 'banned' ? 'banned' : r.state === 'logged_out' || r.state === 'qr' ? 'logged_out' : '');
+
+// «Отвечать с»: a person picks the number this chat answers through. Never done automatically.
+async function setChatNumber(env, user, idStr, b) {
+  const c = await loadChat(env, idStr);
+  if (c.channel !== 'whatsapp') fail(400, 'Ответ в этом канале пока не поддерживается');
+  const nid = parseInt(b.numberId, 10);
+  const num = nid > 0 ? await env.DB.prepare('SELECT * FROM wa_numbers WHERE id = ?').bind(nid).first() : null;
+  if (!num) fail(404, 'Номер не найден');
+  if (num.status !== 'active') fail(409, 'Этот номер заблокирован или выключен — выберите другой.', { code: 'blocked' });
+  const conn = await boundConnector(env, num);
+  if (!conn) fail(409, 'Этот телефон не подключён к CRM.', { code: 'no-connector' });
+  if (phoneProblem(conn)) fail(409, 'Этот телефон сейчас отвязан или заблокирован в WhatsApp — с него ответить нельзя.', { code: 'blocked' });
+  await env.DB.batch([
+    env.DB.prepare('UPDATE contacts SET number_id = ?, updated_at = ? WHERE id = ?').bind(num.id, nowIso(), c.id),
+    auditStmt(env, user.email, 'chat-number', null, null, `chat#${c.id} number#${num.id}`)
+  ]);
+  return json({ ok: true });
 }
 
 // QR connector route: store the message as 'queued' and put it into the outbox; the connector pulls it within seconds.
@@ -2341,7 +2378,7 @@ async function listChats(env, url) {
     }).slice(0, 300);
   }
   const tot = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts').first();
-  return json({ chats: rows.map(chatOut), unreadTotal: tot ? tot.n : 0 });
+  return json({ chats: rows.map(chatOut), unreadTotal: tot ? tot.n : 0, phones: await linkedPhones(env) });
 }
 
 async function openChat(env, idStr) {
@@ -2355,7 +2392,7 @@ async function openChat(env, idStr) {
   }
   const chat = chatOut(c);
   chat.historyPending = historyPending(c);
-  return json({ chat, messages: (results || []).reverse().map(messageOut) });
+  return json({ chat, messages: (results || []).reverse().map(messageOut), phones: await linkedPhones(env) });
 }
 
 /* ----- older messages on demand (the way WhatsApp Web loads them: the phone is asked for a page before the oldest known message) ----- */
@@ -2389,7 +2426,10 @@ async function queueHistory(env, c, { auto }) {
   if (!conn || conn.state !== 'open' || !seen || Date.now() - seen > CONNECTOR_STALE_MS) return { queued: false, reason: 'no-connector' };
   // Anchor: the oldest message we hold. A chat without messages (WhatsApp keeps only its entry in the list) is asked "before the
   // last message time" without a message id: best effort, the phone may answer with nothing.
-  const a = await env.DB.prepare("SELECT ext_msg_id, direction, ts FROM messages WHERE contact_id = ? AND ext_msg_id IS NOT NULL AND ext_msg_id != '' ORDER BY ts ASC, id ASC LIMIT 1").bind(c.id).first();
+  // With two phones the anchor must be a message of the phone being asked: it knows nothing about the other phone's ids.
+  const two = !!(await otherSlot(env, Number(conn.id)));
+  const a = await env.DB.prepare("SELECT ext_msg_id, direction, ts FROM messages WHERE contact_id = ?1 AND ext_msg_id IS NOT NULL AND ext_msg_id != '' AND (?2 = 0 OR number_id IS NULL OR number_id = ?3) ORDER BY ts ASC, id ASC LIMIT 1")
+    .bind(c.id, two ? 1 : 0, num.id).first();
   let oldest, bestEffort = false;
   if (a) oldest = { id: a.ext_msg_id, fromMe: a.direction === 'out', tsMs: Date.parse(a.ts) };
   else {
@@ -2640,6 +2680,7 @@ async function inboxApi(req, env, url, user) {
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/older$/)) && m === 'POST') return olderMessages(env, mt[1]);
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/send$/)) && m === 'POST') return sendChatMessage(env, user, mt[1], await readJson(req));
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/messages\/(\d+)\/retry$/)) && m === 'POST') return retryChatMessage(env, user, mt[1], mt[2]);
+  if ((mt = p.match(/^\/api\/chats\/(\d+)\/number$/)) && m === 'POST') return setChatNumber(env, user, mt[1], await readJson(req));
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/source$/)) && m === 'POST') return setChatSource(env, user, mt[1], await readJson(req));
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/order$/)) && m === 'POST') return orderFromChat(env, user, mt[1]);
   if ((mt = p.match(/^\/api\/chats\/(\d+)\/voice$/)) && m === 'POST') return sendChatFile(env, user, mt[1], await readJson(req, MAX_FILE_JSON), 'voice');
@@ -2657,6 +2698,11 @@ async function inboxApi(req, env, url, user) {
    other source; outgoing messages wait in the `outbox` table until the connector claims them. */
 const CONNECTOR_STATES = ['connecting', 'qr', 'open', 'closed', 'logged_out', 'banned', 'replaced', 'relinking'];
 const OUTBOX_BATCH = 5;
+// Up to two phones: slot 1 is the original installation, slot 2 the second one. A slot «holds» its number while it is linked.
+const SLOTS = [1, 2];
+const LINKED_STATES = ['open', 'connecting', 'closed', 'replaced'];
+const LINKED_STATES_SQL = LINKED_STATES.map((x) => `'${x}'`).join(', ');
+const DUP_PREFIX = 'Этот номер';
 const OUTBOX_STALE_MS = 2 * 60 * 1000;      // a claimed item without an ack goes back to the queue after 2 min
 const OUTBOX_MAX_ATTEMPTS = 3;
 // 'not connected' = the connector's WhatsApp socket was reconnecting: such an item waits 30 s before the next try
@@ -2669,34 +2715,49 @@ const QR_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 
 async function connectorInstalled(env) {
   try {
-    const r = await env.DB.prepare('SELECT token_hash FROM connector WHERE id = 1').first();
-    return !!(r && r.token_hash);
+    const r = await env.DB.prepare("SELECT 1 AS x FROM connector WHERE token_hash != '' LIMIT 1").first();
+    return !!r;
   } catch (e) { return false; }   // migration 0004 not applied yet
 }
 
+// -> the slot (row id) whose key the request carries. Only the id leaves this function.
 async function connectorAuth(req, env) {
   const m = (req.headers.get('Authorization') || '').match(/^Bearer\s+([A-Za-z0-9_-]{20,200})$/);
-  const row = await env.DB.prepare('SELECT token_hash FROM connector WHERE id = 1').first();
-  // Hash the candidate even when no key exists, so the response time does not tell whether a key was ever created.
+  const { results } = await env.DB.prepare('SELECT id, token_hash FROM connector ORDER BY id').all();
+  // Hash the candidate even when no key exists, and compare with every slot, so the response time tells nothing about the keys.
   const hash = await sha256Hex(m ? m[1] : '');
-  if (!m || !row || !row.token_hash || !(await safeEqual(hash, row.token_hash))) fail(401, 'Нет доступа');
+  let slot = 0;
+  for (let i = 0; i < SLOTS.length; i++) {
+    const row = (results || [])[i];
+    const same = await safeEqual(hash, (row && row.token_hash) || '');
+    if (same && m && row && row.token_hash && !slot) slot = Number(row.id);
+  }
+  if (!slot) fail(401, 'Нет доступа');
+  return slot;
 }
 
 async function connectorApi(req, env, url) {
   const p = url.pathname, m = req.method;
-  await connectorAuth(req, env);
+  const slot = await connectorAuth(req, env);
   let mt;
-  if (p === '/api/connector/state' && m === 'POST') return connectorState(env, await readJson(req));
-  if (p === '/api/connector/events' && m === 'POST') return connectorEvents(env, await readJson(req, MAX_HOOK_BODY));
+  if (p === '/api/connector/state' && m === 'POST') return connectorState(env, slot, await readJson(req));
+  if (p === '/api/connector/events' && m === 'POST') return connectorEvents(env, slot, await readJson(req, MAX_HOOK_BODY));
   if (p === '/api/connector/media' && m === 'POST') return connectorMediaPut(env, await readJson(req, MAX_FILE_JSON));
   if ((mt = p.match(/^\/api\/connector\/media\/([A-Za-z0-9_-]{1,64})$/)) && m === 'GET') return connectorMediaGet(env, mt[1]);
-  if (p === '/api/connector/outbox' && m === 'GET') return connectorOutbox(env, url);
+  if (p === '/api/connector/outbox' && m === 'GET') return connectorOutbox(env, slot, url);
   if (p === '/api/connector/ack' && m === 'POST') return connectorAck(env, await readJson(req));
   fail(404, 'Не найдено');
 }
 
-// Number logged in on the connector: make sure it exists, is the only 'qr' number and (first time / after «Переподключить») becomes current.
-async function connectorOpened(env, row, phone) {
+// The other slot's row when it has a key and a number, else null.
+async function otherSlot(env, slot) {
+  return env.DB.prepare("SELECT id, phone, state FROM connector WHERE id != ? AND token_hash != '' AND phone != '' LIMIT 1").bind(slot).first();
+}
+
+// Number logged in on a connector slot: make sure it exists, mark it 'qr' and make it current when there is none, or when the
+// current number was this slot's previous one and it was relinked. With one phone in use the old rules apply unchanged: the new
+// number is the only 'qr' one and «Переподключить» moves the links to it. A second phone never touches the first one.
+async function connectorOpened(env, slot, row, phone, other) {
   const ts = nowIso();
   let num = await env.DB.prepare('SELECT * FROM wa_numbers WHERE phone = ?').bind(phone).first();
   if (!num) {
@@ -2706,41 +2767,68 @@ async function connectorOpened(env, row, phone) {
     num = await env.DB.prepare('SELECT * FROM wa_numbers WHERE phone = ?').bind(phone).first();
   }
   if (!num) return;
-  const cur = await env.DB.prepare('SELECT id FROM wa_numbers WHERE is_current = 1').first();
+  const otherPhone = other && other.phone !== phone ? other.phone : '';
+  const cur = await env.DB.prepare('SELECT id, phone FROM wa_numbers WHERE is_current = 1').first();
   // A heartbeat of the very number that was linked before «Переподключить» must not undo the switch.
   const switching = row.switch_on_open === 1 && phone !== row.phone;
-  const makeCurrent = (!cur && num.status === 'active') || switching;
-  const others = await env.DB.prepare("SELECT COUNT(*) AS n FROM wa_numbers WHERE connection = 'qr' AND id != ?").bind(num.id).first();
-  if (num.connection === 'qr' && !others.n && !makeCurrent && !(row.phone && row.phone !== phone)) return;
+  const makeCurrent = (!cur && num.status === 'active') || (switching && (!otherPhone || !cur || cur.phone === row.phone));
+  // Numbers that stop being connected by QR: all other ones with a single phone; only this slot's previous one with two.
+  const gone = !otherPhone ? { sql: 'id != ?', bind: num.id }
+    : { sql: 'phone = ?', bind: row.phone && row.phone !== phone && row.phone !== otherPhone ? row.phone : '' };
+  const others = await env.DB.prepare(`SELECT COUNT(*) AS n FROM wa_numbers WHERE connection = 'qr' AND ${gone.sql}`).bind(gone.bind).first();
+  if (num.connection === 'qr' && !others.n && !switching && !makeCurrent && !(row.phone && row.phone !== phone)) return;
   const stmts = [
     env.DB.prepare("UPDATE wa_numbers SET connection = 'qr', status = CASE WHEN ?2 = 1 THEN 'active' ELSE status END, updated_at = ?3 WHERE id = ?1").bind(num.id, switching ? 1 : 0, ts),
-    env.DB.prepare("UPDATE wa_numbers SET connection = '', updated_at = ? WHERE connection = 'qr' AND id != ?").bind(ts, num.id)
+    env.DB.prepare(`UPDATE wa_numbers SET connection = '', updated_at = ? WHERE connection = 'qr' AND ${gone.sql}`).bind(ts, gone.bind)
   ];
   if (row.phone && row.phone !== phone) {
     // Messages queued for the previous number must never leave through the new one.
-    stmts.push(env.DB.prepare("UPDATE messages SET status = 'failed' WHERE status = 'queued' AND id IN (SELECT message_id FROM outbox WHERE status IN ('queued', 'sending') AND number_id != ?)").bind(num.id));
-    stmts.push(env.DB.prepare("UPDATE outbox SET status = 'failed', error = 'Номер отключён', updated_at = ? WHERE status IN ('queued', 'sending') AND number_id != ?").bind(ts, num.id));
+    if (!otherPhone) stmts.push(...await failQueued(env, 'number_id != ?', num.id));
+    else stmts.push(...await failQueuedOf(env, row.phone, otherPhone));
   }
   if (makeCurrent) {
     stmts.push(env.DB.prepare('UPDATE wa_numbers SET is_current = 0, updated_at = ? WHERE is_current = 1 AND id != ?').bind(ts, num.id));
     stmts.push(env.DB.prepare('UPDATE wa_numbers SET is_current = 1, updated_at = ? WHERE id = ?').bind(ts, num.id));
-    stmts.push(env.DB.prepare('UPDATE connector SET switch_on_open = 0 WHERE id = 1'));
     stmts.push(auditStmt(env, 'connector', 'wa-current', null, null, `number#${num.id} qr`));
   }
+  if (switching || makeCurrent) stmts.push(env.DB.prepare('UPDATE connector SET switch_on_open = 0 WHERE id = ?').bind(slot));
   await env.DB.batch(stmts);
 }
+// Statements that fail the waiting messages of the outbox rows matching `where` (one bound value).
+async function failQueued(env, where, value) {
+  return [
+    env.DB.prepare(`UPDATE messages SET status = 'failed' WHERE status = 'queued' AND id IN (SELECT message_id FROM outbox WHERE status IN ('queued', 'sending') AND ${where})`).bind(value),
+    env.DB.prepare(`UPDATE outbox SET status = 'failed', error = 'Номер отключён', updated_at = ? WHERE status IN ('queued', 'sending') AND ${where}`).bind(nowIso(), value)
+  ];
+}
+async function failQueuedOf(env, oldPhone, keepPhone) {
+  if (!oldPhone || oldPhone === keepPhone) return [];
+  const old = await env.DB.prepare('SELECT id FROM wa_numbers WHERE phone = ?').bind(oldPhone).first();
+  return old ? failQueued(env, 'number_id = ?', old.id) : [];
+}
 
-async function connectorState(env, b) {
+// The same phone scanned into both programs: the slot that had it first keeps it, the second one stays without a number (so it
+// is never handed a message to send) and says why. If both somehow recorded it at once, slot 1 wins.
+async function connectorDuplicate(env, slot, row, phone, other) {
+  if (!other || other.phone !== phone || !LINKED_STATES.includes(other.state)) return '';
+  if (row.phone === phone && slot < Number(other.id)) return '';
+  return `${DUP_PREFIX} (+${phone}) уже подключён как «Телефон ${Number(other.id)}». На этой карточке нажмите «Переподключить на другой номер» и отсканируйте QR-код другим телефоном.`;
+}
+
+async function connectorState(env, slot, b) {
   const st = String(b.state || '');
   if (!CONNECTOR_STATES.includes(st)) fail(400, 'Неизвестное состояние');
-  const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();
+  const row = await env.DB.prepare('SELECT * FROM connector WHERE id = ?').bind(slot).first();
   const ts = nowIso();
   const version = String(b.version || '').slice(0, 40);
+  // Is this the phone the other slot already holds?
+  const openPhone = st === 'open' && row.pending_command !== 'relink' ? digitsOf(b.phone) : '';
+  const other = openPhone ? await otherSlot(env, slot) : null;
+  const dup = openPhone ? await connectorDuplicate(env, slot, row, openPhone, other) : '';
   // The last CRM rejection the connector saw (status + start of the answer); '' clears it. Only a changed text costs a write.
-  if (typeof b.lastError === 'string') {
-    const le = b.lastError.slice(0, 300);
-    if (le !== row.last_error) await env.DB.prepare('UPDATE connector SET last_error = ?, last_error_at = ? WHERE id = 1').bind(le, le ? ts : '').run();
-  }
+  let le = dup || (typeof b.lastError === 'string' ? b.lastError.slice(0, 300) : null);
+  if (le === null && openPhone && String(row.last_error).startsWith(DUP_PREFIX)) le = '';
+  if (le !== null && le !== row.last_error) await env.DB.prepare(`UPDATE connector SET last_error = ?, last_error_at = ? WHERE id = ${slot}`).bind(le, le ? ts : '').run();
   // Random id of the connector process (new connectors only; '' keeps the previous one).
   const inst = /^[A-Za-z0-9]{4,40}$/.test(String(b.instance || '')) ? String(b.instance) : '';
   const SET_INST = "instance = CASE WHEN ?9 != '' THEN ?9 ELSE instance END";
@@ -2749,34 +2837,40 @@ async function connectorState(env, b) {
     const cid = /^[A-Za-z0-9]{1,40}$/.test(String(b.commandId || '')) ? String(b.commandId) : '';
     await env.DB.prepare(
       `UPDATE connector SET state = 'relinking', qr_data = '', qr_at = '', version = ?1, last_seen_at = ?2, ${SET_INST}, ` +
-      "pending_command = CASE WHEN pending_command = 'relink' AND (command_id = '' OR command_id = ?3) THEN '' ELSE pending_command END WHERE id = 1"
+      "pending_command = CASE WHEN pending_command = 'relink' AND (command_id = '' OR command_id = ?3) THEN '' ELSE pending_command END WHERE id = " + slot
     ).bind(version, ts, cid, null, null, null, null, null, inst).run();
     return json({ ok: true });
   }
   if (row.pending_command === 'relink' && st === 'open') {
     // Heartbeat of the session that is about to be replaced: only proves the server is alive.
-    await env.DB.prepare(`UPDATE connector SET last_seen_at = ?1, version = ?2, ${SET_INST} WHERE id = 1`).bind(ts, version, null, null, null, null, null, null, inst).run();
+    await env.DB.prepare(`UPDATE connector SET last_seen_at = ?1, version = ?2, ${SET_INST} WHERE id = ${slot}`).bind(ts, version, null, null, null, null, null, null, inst).run();
     return json({ ok: true });
   }
   if (st === 'qr') {
     const qr = typeof b.qr === 'string' && b.qr.length <= 60000 && QR_RE.test(b.qr) ? b.qr : '';
     await env.DB.prepare(
-      `UPDATE connector SET state = 'qr', version = ?1, last_seen_at = ?2, qr_data = CASE WHEN ?3 != '' THEN ?3 ELSE qr_data END, qr_at = CASE WHEN ?3 != '' THEN ?2 ELSE qr_at END, ${SET_INST} WHERE id = 1`
+      `UPDATE connector SET state = 'qr', version = ?1, last_seen_at = ?2, qr_data = CASE WHEN ?3 != '' THEN ?3 ELSE qr_data END, qr_at = CASE WHEN ?3 != '' THEN ?2 ELSE qr_at END, ${SET_INST} WHERE id = ${slot}`
     ).bind(version, ts, qr, null, null, null, null, null, inst).run();
   } else if (st === 'open') {
     const phone = digitsOf(b.phone);
     if (phone.length < 8 || phone.length > 15) fail(400, 'Не указан номер');
-    await env.DB.prepare(`UPDATE connector SET state = 'open', qr_data = '', qr_at = '', phone = ?1, name = ?2, version = ?3, last_seen_at = ?4, ${SET_INST} WHERE id = 1`)
-      .bind(phone, String(b.name || '').slice(0, 100), version, ts, null, null, null, null, inst).run();
-    await connectorOpened(env, row, phone);
+    await env.DB.prepare(`UPDATE connector SET state = 'open', qr_data = '', qr_at = '', phone = ?1, name = ?2, version = ?3, last_seen_at = ?4, ${SET_INST} WHERE id = ${slot}`)
+      .bind(dup ? '' : phone, String(b.name || '').slice(0, 100), version, ts, null, null, null, null, inst).run();
+    if (!dup) await connectorOpened(env, slot, row, phone, other);
+    else if (row.phone && row.phone !== phone) {
+      // Relinked onto the other slot's phone: the number this slot had is not connected any more.
+      const stmts = await failQueuedOf(env, row.phone, phone);
+      stmts.push(env.DB.prepare("UPDATE wa_numbers SET connection = '', updated_at = ? WHERE connection = 'qr' AND phone = ?").bind(ts, row.phone));
+      await env.DB.batch(stmts);
+    }
   } else {
-    await env.DB.prepare(`UPDATE connector SET state = ?1, qr_data = '', qr_at = '', version = ?2, last_seen_at = ?3, ${SET_INST} WHERE id = 1`).bind(st, version, ts, null, null, null, null, null, inst).run();
+    await env.DB.prepare(`UPDATE connector SET state = ?1, qr_data = '', qr_at = '', version = ?2, last_seen_at = ?3, ${SET_INST} WHERE id = ${slot}`).bind(st, version, ts, null, null, null, null, null, inst).run();
   }
   return json({ ok: true });
 }
 
-async function connectorEvents(env, b) {
-  const row = await env.DB.prepare('SELECT phone FROM connector WHERE id = 1').first();
+async function connectorEvents(env, slot, b) {
+  const row = await env.DB.prepare('SELECT phone FROM connector WHERE id = ?').bind(slot).first();
   const list = Array.isArray(b.events) ? b.events : [];
   // Events carry their own business number; the connector's current number fills in when it is missing.
   for (const e of list) if (e && typeof e === 'object' && !digitsOf(e.numberPhone)) e.numberPhone = row.phone;
@@ -2802,13 +2896,13 @@ async function connectorMediaGet(env, id) {
   return new Response(blobBytes(f.data), { headers: { 'Content-Type': f.mime || 'application/octet-stream' } });
 }
 
-async function connectorOutbox(env, url) {
+async function connectorOutbox(env, slot, url) {
   const ts = nowIso();
   const inst = /^[A-Za-z0-9]{4,40}$/.test(url.searchParams.get('instance') || '') ? url.searchParams.get('instance') : '';
-  const cur = await env.DB.prepare("SELECT pending_command, command_id, instance, last_seen_at FROM connector WHERE id = 1").first();
+  const cur = await env.DB.prepare('SELECT pending_command, command_id, instance, last_seen_at FROM connector WHERE id = ?').bind(slot).first();
   if (cur && cur.pending_command === 'update') {
     // «Обновить программу сейчас»: handed out once (the UPDATE decides who gets it). An older connector ignores the unknown command.
-    const cmd = await env.DB.prepare("UPDATE connector SET pending_command = '' WHERE id = 1 AND pending_command = 'update'").run();
+    const cmd = await env.DB.prepare("UPDATE connector SET pending_command = '' WHERE id = ? AND pending_command = 'update'").bind(slot).run();
     if (cmd.meta.changes) return json({ items: [], command: 'update' });
   }
   if (cur && cur.pending_command === 'relink') {
@@ -2818,7 +2912,7 @@ async function connectorOutbox(env, url) {
       // Connector without an instance id (installed before this feature): the command is handed out once, as before, unless a newer
       // connector is alive (then this one is a stale copy and must not swallow the command).
       if (!aliveOther) {
-        const cmd = await env.DB.prepare("UPDATE connector SET pending_command = '' WHERE id = 1 AND pending_command = 'relink'").run();
+        const cmd = await env.DB.prepare("UPDATE connector SET pending_command = '' WHERE id = ? AND pending_command = 'relink'").bind(slot).run();
         if (cmd.meta.changes) return json({ items: [], command: 'relink' });
       }
     } else if (!aliveOther || cur.instance === inst) {
@@ -2838,7 +2932,7 @@ async function connectorOutbox(env, url) {
   for (const r of dead) for (const x of (r.results || [])) if (x.message_id) ids.push(x.message_id);
   if (ids.length) await env.DB.prepare(`UPDATE messages SET status = 'failed' WHERE status = 'queued' AND id IN (${ids.map(() => '?').join(',')})`).bind(...ids).run();
   if (url.searchParams.get('ready') !== '1') return json({ items: [], command: null });
-  const conn = await env.DB.prepare('SELECT phone FROM connector WHERE id = 1').first();
+  const conn = await env.DB.prepare('SELECT phone FROM connector WHERE id = ?').bind(slot).first();   // claims only this phone's items
   const num = conn && conn.phone ? await env.DB.prepare('SELECT id FROM wa_numbers WHERE phone = ?').bind(conn.phone).first() : null;
   if (!num) return json({ items: [], command: null });
   // Atomic claim: the UPDATE itself picks the rows, so two pollers can never get the same message.
@@ -2940,6 +3034,7 @@ function serverOut(r) {
   const seen = Date.parse(r.last_seen_at || '');
   const online = !!seen && Date.now() - seen <= CONNECTOR_STALE_MS;
   return {
+    slot: Number(r.id), problem: r.token_hash ? phoneProblem(r) : '',
     installed: !!r.token_hash, keyCreatedAt: r.token_created_at || '', state: r.state || '', online,
     minutesAgo: seen ? Math.max(0, Math.round((Date.now() - seen) / 60000)) : null, lastSeenAt: r.last_seen_at || '',
     phone: r.phone || '', name: r.name || '', version: r.version || '',
@@ -2950,72 +3045,81 @@ function serverOut(r) {
 }
 
 // The Windows installer: CRLF line endings, the CRM address and the key substituted (single occurrences, no $-patterns).
-function windowsSetupFile(origin, token) {
-  return WINDOWS_SETUP_TEMPLATE.replace(/\r?\n/g, '\r\n').replace('__CRM_URL__', () => origin).replace('__CONNECTOR_TOKEN__', () => token);
+function windowsSetupFile(origin, token, slot) {
+  // The template installs phone 1 as written; for phone 2 one line selects the second folder, task and shortcut.
+  const tpl = slot === 2 ? WINDOWS_SETUP_TEMPLATE.replace('$Slot = 1', () => '$Slot = 2') : WINDOWS_SETUP_TEMPLATE;
+  return tpl.replace(/\r?\n/g, '\r\n').replace('__CRM_URL__', () => origin).replace('__CONNECTOR_TOKEN__', () => token);
 }
 // New connection key: the previous one stops working at once and the connector state is reset.
-async function rotateConnectorKey(env, user, detail) {
+async function rotateConnectorKey(env, user, slot, detail) {
   const token = randomToken();
   const ts = nowIso();
   await env.DB.batch([
-    env.DB.prepare("UPDATE connector SET token_hash = ?, token_created_at = ?, state = '', qr_data = '', qr_at = '', last_seen_at = '', version = '', pending_command = '', command_id = '', instance = '', switch_on_open = 0 WHERE id = 1")
-      .bind(await sha256Hex(token), ts),
+    env.DB.prepare("UPDATE connector SET token_hash = ?, token_created_at = ?, state = '', qr_data = '', qr_at = '', last_seen_at = '', version = '', pending_command = '', command_id = '', instance = '', switch_on_open = 0 WHERE id = ?")
+      .bind(await sha256Hex(token), ts, slot),
     auditStmt(env, user.email, 'wa-server-key', null, null, detail)
   ]);
   return token;
 }
 
+// The phone a settings action is about: `slot` in the body, 1 when absent (the page of the previous version sends none).
+async function slotRow(env, b) {
+  const slot = b.slot === undefined || b.slot === null || b.slot === '' ? 1 : Number(b.slot);
+  if (!SLOTS.includes(slot)) fail(400, 'Неизвестный телефон');
+  const row = await env.DB.prepare('SELECT * FROM connector WHERE id = ?').bind(slot).first();
+  if (!row) fail(409, 'CRM ещё не обновлена до конца: запустите обновление CRM и повторите.');
+  return row;
+}
+const detailOf = (slot, extra) => [slot === 1 ? '' : `phone ${slot}`, extra || ''].filter(Boolean).join(' ');
+
 async function waServerApi(req, env, url, user) {
   requireAdmin(user);
   const p = url.pathname, m = req.method;
   if (p === '/api/wa-server' && m === 'GET') {
-    const [row, diag] = await Promise.all([env.DB.prepare('SELECT * FROM connector WHERE id = 1').first(), diagnostics(env)]);
-    return json({ server: serverOut(row), diag });
+    const [rows, diag] = await Promise.all([env.DB.prepare('SELECT * FROM connector ORDER BY id').all(), diagnostics(env)]);
+    const servers = (rows.results || []).map(serverOut);
+    return json({ server: servers[0], servers, diag });
   }
-  if (p === '/api/wa-server/key' && m === 'POST') {
-    const token = await rotateConnectorKey(env, user, '');
+  if (m !== 'POST') fail(404, 'Не найдено');
+  if (p === '/api/wa-server/key') {
+    const row = await slotRow(env, await readJson(req));
+    const token = await rotateConnectorKey(env, user, row.id, detailOf(row.id));
     const script = CLOUD_INIT_TEMPLATE.replace('__CRM_URL__', () => url.origin).replace('__CONNECTOR_TOKEN__', () => token);
     return json({ ok: true, script });
   }
   // Windows laptop: a new key (the old one stops working) embedded in a one-click installer file.
-  if (p === '/api/wa-server/windows-installer' && m === 'POST') {
+  if (p === '/api/wa-server/windows-installer') {
     if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(url.origin)) fail(500, 'Адрес CRM не подходит для установщика');
-    const token = await rotateConnectorKey(env, user, 'windows');
-    const body = windowsSetupFile(url.origin, token);
+    const row = await slotRow(env, await readJson(req));
+    const token = await rotateConnectorKey(env, user, row.id, detailOf(row.id, 'windows'));
+    const body = windowsSetupFile(url.origin, token, Number(row.id));
     return new Response(body, { status: 200, headers: {
       'Content-Type': 'application/octet-stream',
-      'Content-Disposition': 'attachment; filename="BikasWhatsApp-setup.cmd"',
+      'Content-Disposition': `attachment; filename="BikasWhatsApp${Number(row.id) === 2 ? '2' : ''}-setup.cmd"`,
       'Cache-Control': 'no-store'
     } });
   }
   // Remote update of the connector program: the connector asks its supervisor to update now (Windows install with a supervisor).
-  if (p === '/api/wa-server/update' && m === 'POST') {
-    const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();
+  if (p === '/api/wa-server/update') {
+    const row = await slotRow(env, await readJson(req));
     if (!row.token_hash) fail(409, 'Сервер WhatsApp ещё не подключён: сначала создайте ключ и установите сервер.');
     // Never overwrites a pending relink (that command is acknowledged by the connector and matters more).
     if (row.pending_command === 'relink' || row.state === 'relinking') fail(409, 'Идёт перепривязка WhatsApp: обновление можно запустить после неё.');
     await env.DB.batch([
-      env.DB.prepare("UPDATE connector SET pending_command = 'update' WHERE id = 1 AND pending_command = ''"),
-      auditStmt(env, user.email, 'wa-server-update', null, null, '')
+      env.DB.prepare("UPDATE connector SET pending_command = 'update' WHERE id = ? AND pending_command = ''").bind(row.id),
+      auditStmt(env, user.email, 'wa-server-update', null, null, detailOf(row.id))
     ]);
     return json({ ok: true });
   }
-  if (p === '/api/wa-server/relink' && m === 'POST') {
-    const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();
+  // relink: another phone, the links move to it. reload-history: same phone, new QR (WhatsApp sends the old chats only right
+  // after linking), the current number is NOT switched.
+  if (p === '/api/wa-server/relink' || p === '/api/wa-server/reload-history') {
+    const relink = p === '/api/wa-server/relink';
+    const row = await slotRow(env, await readJson(req));
     if (!row.token_hash) fail(409, 'Сервер WhatsApp ещё не подключён: сначала создайте ключ и установите сервер.');
     await env.DB.batch([
-      env.DB.prepare("UPDATE connector SET pending_command = 'relink', command_id = lower(hex(randomblob(6))), switch_on_open = 1, state = 'relinking', qr_data = '', qr_at = '' WHERE id = 1"),
-      auditStmt(env, user.email, 'wa-server-relink', null, null, '')
-    ]);
-    return json({ ok: true });
-  }
-  // Same phone, new QR: WhatsApp sends the old chats only right after linking, so the link is redone. The current number is NOT switched.
-  if (p === '/api/wa-server/reload-history' && m === 'POST') {
-    const row = await env.DB.prepare('SELECT * FROM connector WHERE id = 1').first();
-    if (!row.token_hash) fail(409, 'Сервер WhatsApp ещё не подключён: сначала создайте ключ и установите сервер.');
-    await env.DB.batch([
-      env.DB.prepare("UPDATE connector SET pending_command = 'relink', command_id = lower(hex(randomblob(6))), switch_on_open = 0, state = 'relinking', qr_data = '', qr_at = '' WHERE id = 1"),
-      auditStmt(env, user.email, 'wa-server-reload-history', null, null, '')
+      env.DB.prepare("UPDATE connector SET pending_command = 'relink', command_id = lower(hex(randomblob(6))), switch_on_open = ?, state = 'relinking', qr_data = '', qr_at = '' WHERE id = ?").bind(relink ? 1 : 0, row.id),
+      auditStmt(env, user.email, relink ? 'wa-server-relink' : 'wa-server-reload-history', null, null, detailOf(row.id))
     ]);
     return json({ ok: true });
   }

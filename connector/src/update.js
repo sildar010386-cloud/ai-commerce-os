@@ -13,6 +13,9 @@ import { pathToFileURL } from 'node:url';
 
 export const REPO = process.env.BIKAS_REPO_SLUG || 'sildar010386-cloud/ai-commerce-os';
 export const BRANCH = process.env.BIKAS_BRANCH || 'claude/practical-mendel-vjtsd5';
+// Which install a folder is: 2 = the second phone's folder (BikasWhatsApp2), 1 = everything else. Lives here because this file
+// has to stay self-contained; config.js imports it.
+export const slotOfHome = (home) => (/(^|[\\/])BikasWhatsApp2[\\/]*$/i.test(String(home || '')) ? 2 : 1);
 const UA = { 'User-Agent': 'bikas-connector', Accept: 'application/vnd.github+json' };
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -180,10 +183,19 @@ export function regenerateHelpers(home, { log = () => {} } = {}) {
       try { same = fs.readFileSync(file).equals(buf); } catch (e) { /* new file */ }
       if (!same) { fs.writeFileSync(file, buf); written.push(path.basename(file)); }
     };
-    put(toolsFile, m[1].replace(/\r?\n/g, '\r\n'), true);
+    // The template's tools.ps1 is for phone 1; phone 2 gets its own folder, task and Startup file through one line.
+    const second = slotOfHome(home) === 2;
+    let tools = m[1];
+    if (second) {
+      const line = "$Name = 'BikasWhatsApp'";
+      if (!tools.split(/\r?\n/).includes(line)) { log('helper scripts not regenerated: the template has no name line'); return written; }
+      tools = tools.replace(line, () => "$Name = 'BikasWhatsApp2'");
+    }
+    const temp = second ? 'bikas-tools2.ps1' : 'bikas-tools.ps1';
+    put(toolsFile, tools.replace(/\r?\n/g, '\r\n'), true);
     const names = { stop: 'Остановить.cmd', start: 'Запустить.cmd', uninstall: 'Удалить.cmd' };
     for (const [k, name] of Object.entries(names)) {
-      put(path.join(home, name), '@echo off\r\ncopy /y "%~dp0tools.ps1" "%TEMP%\\bikas-tools.ps1" >nul\r\npowershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\\bikas-tools.ps1" ' + k + '\r\npause\r\n', false);
+      put(path.join(home, name), `@echo off\r\ncopy /y "%~dp0tools.ps1" "%TEMP%\\${temp}" >nul\r\npowershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\\${temp}" ${k}\r\npause\r\n`, false);
     }
     if (written.length) log('helper scripts regenerated: ' + written.join(', '));
   } catch (e) { log('helper scripts not regenerated: ' + e.message); }
@@ -196,11 +208,12 @@ export function ensureDesktopShortcut(home, { platform = process.platform, run =
   if (platform !== 'win32' || !home) return false;
   const marker = path.join(home, 'desktop-shortcut.done');
   if (exists(marker)) return false;
-  const ps = "$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'Bikas WhatsApp.lnk'; " +
+  const title = slotOfHome(home) === 2 ? 'Bikas WhatsApp 2' : 'Bikas WhatsApp';
+  const ps = `$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d '${title}.lnk'; ` +
     "if (-not (Test-Path $l)) { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:BK_HOME; $s.Save() }";
   try {
     const r = run('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { env: Object.assign({}, process.env, { BK_HOME: home }), windowsHide: true, stdio: 'ignore', timeout: 30000 });
-    if (r && r.status === 0) { fs.writeFileSync(marker, new Date().toISOString()); log('desktop shortcut «Bikas WhatsApp» created'); return true; }
+    if (r && r.status === 0) { fs.writeFileSync(marker, new Date().toISOString()); log(`desktop shortcut «${title}» created`); return true; }
     log('desktop shortcut not created (powershell exit ' + (r && r.status) + ')');
   } catch (e) { log('desktop shortcut not created: ' + e.message); }
   return false;
