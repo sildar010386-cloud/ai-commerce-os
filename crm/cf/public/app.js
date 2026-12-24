@@ -1851,6 +1851,7 @@ function diagHTML(sv, d) {
     ['Сохранено связок lid → номер', d.aliases], ['Запросов старых сообщений в ожидании', d.historyPending], ['Чатов, где старое загружено до конца', d.historyDone],
     ['Запросов старых сообщений с ошибкой', d.historyFailed]
   ];
+  rows.splice.apply(rows, [1, 0].concat((d.phones || []).map(function (p) { return ['из них Телефон ' + p.slot + ' (+' + p.phone + ')', p.chats]; })));
   var h = '<div class="ws-opt"><div class="ws-opt-h">Диагностика</div><table class="diag"><tbody>' +
     rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1] == null ? '—' : r[1]) + '</b></td></tr>'; }).join('') + '</tbody></table>' +
     '<div class="muted fs14">Последняя ошибка программы при обмене с CRM: ' +

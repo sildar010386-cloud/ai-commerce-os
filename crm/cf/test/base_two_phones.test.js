@@ -58,6 +58,12 @@ test('a client of phone 2 cannot be sent from phone 1; each program gets only it
   await two('POST', '/api/connector/ack', { id: got2[0].id, ok: true, extMsgId: 'Y1' });
 });
 
+test('diagnostics count the chats of each phone', { skip }, async () => {
+  const d = (await h.admin('GET', '/api/wa-server')).data.diag;
+  assert.deepEqual(d.phones.map((p) => [p.slot, p.phone, p.chats]), [[1, PHONE, 2], [2, P2, 1]]);
+  assert.equal(d.contacts, 3);
+});
+
 test('a ban of phone 2 stops only phone 2', { skip }, async () => {
   assert.equal((await two('POST', '/api/connector/state', { state: 'banned', version: '1' })).status, 200);
   const s = (await h.admin('GET', '/api/base/sending')).data.numbers;

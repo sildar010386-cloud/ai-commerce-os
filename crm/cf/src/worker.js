@@ -2499,7 +2499,12 @@ async function diagnostics(env) {
     "(SELECT COUNT(*) FROM contacts WHERE history_done = 1) AS historyDone, " +
     "(SELECT COUNT(*) FROM outbox WHERE type = 'history' AND status = 'failed') AS historyFailed"
   ).first();
-  return r || {};
+  // Chats of each linked phone (a client who wrote to both counts for the one used last).
+  const { results } = await env.DB.prepare(
+    "SELECT k.id AS slot, k.phone, (SELECT COUNT(*) FROM contacts c JOIN wa_numbers n ON n.id = c.number_id WHERE c.channel = 'whatsapp' AND n.phone = k.phone) AS chats " +
+    "FROM connector k WHERE k.phone != '' ORDER BY k.id"
+  ).all();
+  return Object.assign({}, r, { phones: results || [] });
 }
 
 /* ----- numbers and targets ----- */
