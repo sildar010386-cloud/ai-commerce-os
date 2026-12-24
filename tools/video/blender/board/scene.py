@@ -352,7 +352,9 @@ for f in range(0, N + 2):
     fw = .10 * walk * (1 + .6 * math.sin(2 * math.pi * f / STEP + 1)) + .22 * ss(38, 43, f) * (1 - ss(46, 50, f)) - .28 * humph
     sd = -.22 * math.sin(math.pi * f / STEP - .7) * walk
     for k_, v_ in (('fwd', fw), ('side', sd)): SK[k_].value = v_; SK[k_].keyframe_insert('value', frame=f)
-    t = .62; F.location = (sd * .3 * t * t, -fw * .3 * t * t, 0); F.rotation_euler = (fw * .3 * 2 * t / L * .8, sd * .3 * 2 * t / L, 0); key(F, f)
+    t = .62; F.location = (sd * .3 * t * t, -fw * .3 * t * t, 0); F.rotation_euler = (fw * .3 * 2 * t / L * .8, sd * .3 * 2 * t / L, 0)
+    pv = Vector((0, 0, Z0 + L * t)); F.location += (pv - F.rotation_euler.to_matrix() @ pv) * ss(42, 46, f) * (1 - ss(56, 60, f))  # tilt around the face, not the feet
+    key(F, f)
     t = .40; SCF.location = (sd * .3 * t * t, -fw * .3 * t * t, 0); key(SCF, f)
     for q, tl in enumerate(tails): tl.rotation_euler = (math.radians(-10 - 14 * walk * math.sin(math.pi * f / STEP + q)), math.radians(16 * math.sin(math.pi * f / STEP + 1 + q) * walk + (9 if q else -5)), 0); key(tl, f)
     # face

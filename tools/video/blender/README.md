@@ -13,3 +13,6 @@ python3 snd.py                                    # synthesized sound (numpy, sc
 ```
 Arguments of `scene.py`: output folder, resolution percent of 1080x1920, samples, frames, optional motion blur.
 Rules: 3D is only for the hook and the problem; the product and the result are live footage. Check a contact sheet of the draft before the final render.
+
+Result: `content/ai/board_leaves_3d_v1.mp4` (sent to the owner's bot on 2026-12-24, waiting for approval, not published).
+Lesson: do the glow/blend step in ffmpeg in RGB (`format=gbrp`); `blend=screen` in YUV shifts the colours to pink.
