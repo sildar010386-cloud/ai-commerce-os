@@ -5,7 +5,8 @@ from mathutils import Vector, Matrix, Quaternion
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT, PCT, SPP, FR = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 BLUR = len(sys.argv) > 5
-N = 96
+MODE = os.environ.get('MODE', 'hook')      # hook | shirt | peek
+N = dict(hook=96, shirt=66, peek=60)[MODE]
 random.seed(7)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -191,6 +192,57 @@ for k, m in zip(json.load(open(f'{HERE}/pile.json')), ('c1', 'c2', 'c3')):
     o = obj('cl', [tuple(q) for q in k['v']], [tuple(q) for q in k['f']], M[m], parent=bk)
     s_ = o.modifiers.new('th', 'SOLIDIFY'); s_.thickness = .005; q_ = o.modifiers.new('s', 'SUBSURF'); q_.levels = q_.render_levels = 1
 
+# ---------- wrinkled shirt with a sad face, only in MODE=shirt
+if MODE == 'shirt':
+    from mathutils.bvhtree import BVHTree
+    sd_ = json.load(open(f'{HERE}/shirt.json')); SV = [tuple(q) for q in sd_['v']]; SF = [tuple(q) for q in sd_['f']]
+    bvh = BVHTree.FromPolygons(SV, SF)
+    def front(x, z, off=0):
+        h_ = bvh.ray_cast(Vector((x, -1, z)), Vector((0, 1, 0)))[0]
+        return Vector((x, (h_.y if h_ else -.03) - off, z))
+    ms = mat('shirt', (.60, .66, .76), .92, sheen=.35); nt = ms.node_tree; bs = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    tc = nt.nodes.new('ShaderNodeTexCoord'); prev = None
+    for sc_, dist, st in ((5, .032, .85), (12, .013, .75)):      # sharp creases = distance to Voronoi cell edges, warped by noise
+        nz_ = nt.nodes.new('ShaderNodeTexNoise'); nz_.inputs['Scale'].default_value = 5
+        mx = nt.nodes.new('ShaderNodeVectorMath'); mx.operation = 'MULTIPLY_ADD'; mx.inputs[1].default_value = (.22, .22, .22)
+        nt.links.new(tc.outputs['Object'], nz_.inputs['Vector']); nt.links.new(nz_.outputs['Color'], mx.inputs[0]); nt.links.new(tc.outputs['Object'], mx.inputs[2])
+        vo = nt.nodes.new('ShaderNodeTexVoronoi'); vo.feature = 'DISTANCE_TO_EDGE'; vo.inputs['Scale'].default_value = sc_; nt.links.new(mx.outputs[0], vo.inputs['Vector'])
+        bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = st; bp.inputs['Distance'].default_value = dist * 2.2
+        nt.links.new(vo.outputs[0], bp.inputs['Height'])
+        if prev: nt.links.new(prev.outputs[0], bp.inputs['Normal'])
+        prev = bp
+    nt.links.new(prev.outputs[0], bs.inputs['Normal'])
+    HK = empty('HOOK', loc=(-1.86, WY - .10, 1.86)); SH = empty('SHIRT', HK, (0, 0, -.13))
+    o = obj('shirt', SV, SF, ms, parent=SH, sub=1)
+    box('peg', (.07, .05, .07), (-1.86, WY - .02, 1.875), M['wood'], bevel=.012); tube('peg2', .011, .1, M['brass']).location = (-1.86, WY - .03, 1.86); bpy.data.objects['peg2'].rotation_euler = (math.radians(80), 0, 0)
+    curve('hk', [(0, 0, -.12), (0, 0, -.04), (.028, 0, -.012), (.022, 0, .02), (-.004, 0, .026), (-.022, 0, .012)], .0045, M['steel'], HK)
+    mc = ms
+    for q in (-1, 1):       # collar flaps
+        pts = [(q * .008, -.062, -.035), (q * .062, -.058, -.128), (q * .118, -.045, -.062), (q * .078, -.012, .012), (q * .04, .0, .018)]
+        c_ = obj('col', pts, [(0, 1, 2, 3, 4)] if q < 0 else [(4, 3, 2, 1, 0)], mc, None, False, SH); so = c_.modifiers.new('t', 'SOLIDIFY'); so.thickness = .008; bv = c_.modifiers.new('b', 'BEVEL'); bv.width = .003; bv.segments = 3
+    curve('neck', [(-.062, -.02, .006), (0, .03, .014), (.062, -.02, .006)], .014, mc, SH)
+    zz = [-.06 - .035 * i for i in range(22)]; pv_, pf_ = [], []
+    for z_ in zz:
+        for x_ in (-.017, .017): pv_.append(tuple(front(x_, z_, .005)))
+    for i in range(len(zz) - 1): pf_.append((2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2))
+    pl_ = obj('plk', pv_, pf_, mc, parent=SH); so = pl_.modifiers.new('t', 'SOLIDIFY'); so.thickness = .004
+    for z_ in (-.10, -.47, -.60, -.73):
+        b_ = ell('but', (.0105, .005, .0105), front(0, z_, .011), M['white'], SH, 16)
+    SE = []
+    for q in (-1, 1):
+        e = empty('E', SH, front(q * .068, -.235, .004)); ell('ew', (.056, .036, .062), (0, 0, 0), M['white'], e); pu = empty('P', e)
+        ell('ir', (.029, .01, .032), (0, -.031, 0), mat('ib', (.03, .13, .32), .2, coat=1), pu); ell('pp', (.017, .007, .019), (0, -.0385, 0), M['black'], pu); ell('hl', (.007, .003, .008), (-.01, -.045, .011), M['white'], pu, 12)
+        lv, lf = [], []
+        for j in range(13):
+            for i in range(25):
+                a, b = math.pi * i / 24, math.pi * j / 12; lv.append((.062 * math.cos(a), -.043 * math.sin(a) * math.cos(b), .068 * math.sin(a) * math.sin(b)))
+        for j in range(12):
+            for i in range(24): lf.append((j * 25 + i, j * 25 + i + 1, (j + 1) * 25 + i + 1, (j + 1) * 25 + i))
+        ld = obj('lid', lv, lf, mat('ls', (.46, .53, .66), .9, sheen=.3), parent=e)
+        bw = curve('br', [(-.05, 0, -.006), (-.02, -.01, .009), (.02, -.01, .009), (.05, 0, -.006)], .010, M['brow'], SH); bw.location = front(q * .07, -.150, .03)
+        SE.append((q, e, pu, ld, bw))
+    mo = curve('mo', [(-.04, 0, -.016), (-.022, -.003, .004), (0, -.004, .009), (.022, -.003, .004), (.04, 0, -.016)], .0068, M['brow'], SH); mo.location = front(0, -.352, .012)
+
 # ---------- the board
 R = empty('ROOT'); B = empty('BODY', R)
 Z0, L, TH = .56, 1.14, .035
@@ -290,6 +342,8 @@ curve('sock', [(-.03, .2, -.2), (-.04, .26, -.21), (-.05, .285, -.27), (-.06, .2
 
 # ---------- animation (baked: every value is keyed on every frame)
 def P(f):
+    if MODE == 'peek': return Vector((lerp(-.78, -.16, ss(9, 20, f)) - .75 * ss(43, 50, f), 2.62, 0))
+    if MODE == 'shirt': return Vector((-9, 0, 0))
     a = ss(-14, 36, f)                    # approach, already moving at frame 1
     x = lerp(-1.42, .30, a); y = lerp(.15, .55, a)
     e = max(0, (f - 55) / 24); e = e * e * (1.6 - .6 * e) if e < 1 else 1
@@ -297,7 +351,9 @@ def P(f):
     return Vector((x, y, 0))
 
 
-def H(f): return math.radians(46 - 46 * ss(32, 39, f) + 10 * math.sin(math.pi * ss(48, 56, f)) * -1 + 180 * ss(53, 61, f) + 70 * ss(69, 76, f))
+def H(f):
+    if MODE != 'hook': return math.radians(6)
+    return math.radians(46 - 46 * ss(32, 39, f) + 10 * math.sin(math.pi * ss(48, 56, f)) * -1 + 180 * ss(53, 61, f) + 70 * ss(69, 76, f))
 
 
 STEP = 6
@@ -333,7 +389,7 @@ def key(o, f):
 cam = bpy.data.objects.new('CAM', bpy.data.cameras.new('CAM')); C.objects.link(cam); S.camera = cam
 cam.data.sensor_fit = 'VERTICAL'; cam.data.sensor_height = 24; cam.data.lens = 37
 cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 1.6
-SLAM = 85
+SLAM = 85 if MODE == 'hook' else (54 if MODE == 'peek' else -40)
 LOST_F = 66
 crumbs = []
 for i in range(26):
@@ -342,6 +398,7 @@ for i in range(26):
 lost_pos = None
 for f in range(0, N + 2):
     p, h = P(f), H(f); hold = ss(36, 41, f) * (1 - ss(52, 56, f)); walk = 1 - hold
+    if MODE != 'hook': hold, walk = 1, 0
     st = abs(math.sin(math.pi * f / STEP)); bob = .035 * st * walk
     humph = ss(47, 50, f) * (1 - ss(52, 55, f))
     breathe = .006 * math.sin(f * .5)
@@ -357,13 +414,15 @@ for f in range(0, N + 2):
     key(F, f)
     t = .40; SCF.location = (sd * .3 * t * t, -fw * .3 * t * t, 0); key(SCF, f)
     for q, tl in enumerate(tails): tl.rotation_euler = (math.radians(-10 - 14 * walk * math.sin(math.pi * f / STEP + q)), math.radians(16 * math.sin(math.pi * f / STEP + 1 + q) * walk + (9 if q else -5)), 0); key(tl, f)
+    if MODE == 'peek':                     # leans into the gap, then jerks back
+        B.rotation_euler = (math.radians(4), math.radians(lerp(2, 13, ss(10, 21, f)) - 9 * ss(42, 48, f)), 0); key(B, f)
     # face
     blink = max(0, 1 - abs(f - 44.5) / 1.6); squint = .40 + .16 * ss(38, 42, f) + .2 * humph
     op = lerp(squint, 1.0, blink)
     for sx, e, pu, lid, br in eyes:
-        pu.location = (lerp(.020, 0, hold) + 0, 0, lerp(-.004, -.012, hold)); key(pu, f)
+        pu.location = (lerp(.020, 0, hold) + (.022 * (ss(20, 22, f) - 2 * ss(25, 27, f) + ss(30, 32, f)) if MODE == 'peek' else 0), 0, lerp(-.004, -.012, hold)); key(pu, f)
         lid.rotation_euler = (math.radians(-lerp(0, 1, op) * 120 + 62), 0, 0); lid.rotation_euler[1] = sx * -.16; key(lid, f)
-        br.location = (sx * .078, -TH - .05, EZ + .088 - .022 * hold + .012 * st * walk + .02 * humph); br.rotation_euler = (0, sx * -math.radians(22 + 8 * hold), 0); key(br, f)
+        br.location = (sx * .078, -TH - .05, EZ + .088 - .022 * hold + .012 * st * walk + .02 * humph); br.rotation_euler = (0, sx * -math.radians(22 + 8 * hold - (52 * (1 - ss(33, 37, f)) if MODE == 'peek' else 0)), 0); key(br, f)
     mouth.scale = (1 + .15 * hold - .25 * humph,) * 3; mouth.keyframe_insert('scale', frame=f)
     BM = Matrix.Translation(B.location) @ B.rotation_euler.to_matrix().to_4x4()
     inv = Matrix.Rotation(-h, 3, 'Z')
@@ -390,21 +449,39 @@ for f in range(0, N + 2):
     # door
     dt = max(0, min(1, (f - 74) / (SLAM - 74))); ang = -100 * (1 - dt ** 2.2)
     if f > SLAM: ang = -3.2 * math.exp(-(f - SLAM) * .8) * abs(math.sin((f - SLAM) * 1.5))
+    if MODE == 'peek':
+        dt = max(0, min(1, (f - 47) / (SLAM - 47))); ang = -56 * ss(5, 18, f) * (1 - dt ** 2)
+        if f > SLAM: ang = -2.5 * math.exp(-(f - SLAM) * .8) * abs(math.sin((f - SLAM) * 1.5))
+    if MODE == 'shirt': ang = 0
     hinge.rotation_euler = (0, 0, math.radians(ang)); key(hinge, f)
     # camera: tracks, eases in on the look, shakes on the slam
     g = f - SLAM; sk = math.exp(-g * .33) if g >= 0 else 0
     cx = lerp(-.62, .20, ss(-6, 40, f)); push = .5 * ss(30, 48, f) + .35 * ss(56, 84, f)
     cam.location = (cx + .035 * sk * math.sin(g * 2.6), -4.75 + push, 1.32 + .05 * sk * math.cos(g * 3.1))
     look = Vector((cx + .01 + .02 * sk * math.sin(g * 3.3), 1.2, 1.09 + .035 * sk * math.sin(g * 2.9 + 1)))
+    if MODE == 'peek':
+        cam.location = (.20 + .02 * sk * math.sin(g * 2.6), -3.9 + .75 * ss(0, 30, f), 1.32 + .03 * sk * math.cos(g * 3.1)); look = Vector((.21, 1.2, 1.09 + .02 * sk * math.sin(g * 2.9 + 1)))
+    if MODE == 'shirt':
+        q_ = ss(-10, 60, f); cam.location = (lerp(-1.66, -1.78, q_), lerp(-1.45, -.95, q_), 1.38); look = Vector((lerp(-1.76, -1.85, q_), 1.9, lerp(1.36, 1.39, q_)))
+        cam.data.dof.focus_distance = (Vector((-1.86, 1.85, 1.6)) - cam.location).length
+        sw = 5.5 * math.exp(-f * .05) * math.cos(f * .33); HK.rotation_euler = (0, math.radians(sw), 0); key(HK, f)
+        sigh = ss(16, 21, f) * (1 - ss(24, 31, f)); slump = ss(24, 33, f); SH.scale = (1 + .02 * sigh, 1 + .25 * sigh, 1 + .025 * sigh - .012 * slump); SH.keyframe_insert('scale', frame=f)
+        bl_ = max(0, 1 - abs(f - 35) / 2, 1 - abs(f - 55) / 1.8)
+        for q, e, pu, ld, bw in SE:
+            cam_t = ss(34, 38, f); pu.location = (lerp(.017, .001, cam_t), 0, lerp(.004, -.004, cam_t) - .016 * ss(20, 24, f) * (1 - cam_t)); key(pu, f)
+            ld.rotation_euler = (math.radians(-lerp(0, 1, lerp(.42 + .1 * slump, 1, bl_)) * 120 + 62), q * .22, 0); key(ld, f)
+            bw.rotation_euler = (0, q * math.radians(20 + 6 * sigh), 0); key(bw, f)
     cam.rotation_euler = (look - cam.location).to_track_quat('-Z', 'Y').to_euler(); cam.rotation_euler[1] += .012 * sk * math.sin(g * 2.2); key(cam, f)
-    cam.data.dof.focus_distance = lerp((p - cam.location).length, 6.2, ss(66, 82, f)); cam.data.dof.keyframe_insert('focus_distance', frame=f)
-    nail.rotation_euler = (0, math.radians(-13 * (1 - math.exp(-g * .5) * math.cos(g * 1.1))) if g > 0 else 0, 0); key(nail, f)
+    if MODE != 'shirt': cam.data.dof.focus_distance = lerp((p - cam.location).length, 6.2, ss(66, 82, f))
+    cam.data.dof.keyframe_insert('focus_distance', frame=f)
+    nail.rotation_euler = (0, math.radians(-13 * (1 - math.exp(-g * .5) * math.cos(g * 1.1))) if g > 0 and MODE == 'hook' else (0 if MODE == 'hook' else math.radians(-13)), 0); key(nail, f)
     for i, b in enumerate(gar):
-        b.rotation_euler = (0, .5 * sk * math.sin(g * 1.7 + i), 0); key(b, f)
+        b.rotation_euler = (0, (.5 if MODE == 'hook' else .2) * sk * math.sin(g * 1.7 + i), 0); key(b, f)
     for o, x, vx, vy, d0 in crumbs:
         tt = max(0, (g - d0) / 30); o.location = (x + vx * tt, WY - .08 - vy * tt, max(.008, DH + .1 - 4.9 * tt * tt)) if g > d0 else (x, WY + .1, DH + .3); key(o, f)
 # slipper comes off at the threshold and stays
-w, fh = lost_pos
+if MODE == 'hook': w, fh = lost_pos
+else: w, fh, LOST_F = Vector((.32, 0, 0)), math.radians(180), -20
 for f in range(0, N + 2):
     t = max(0, min(1, (f - LOST_F) / 7)); hop = .13 * math.sin(math.pi * t)
     LS.location = (w.x + .05 * t, 1.66 - .1 * t, .067 + hop); LS.rotation_euler = (-2.2 * math.sin(math.pi * t) * .5, 0, fh + 2.4 * t); key(LS, f)
@@ -421,6 +498,7 @@ for a in bpy.data.actions:
 # ---------- light
 light('AREA', (-3.4, -3.6, 2.6), (.1, 1.0, .9), 390, (1, .92, .82), .9)
 light('AREA', (2.6, -4.4, 2.0), (.1, 1.0, .9), 34, (.66, .8, 1), 2)
+if MODE == 'shirt': light('AREA', (-3.3, .5, 2.2), (-1.8, 1.9, 1.5), 26, (1, .9, .78), .35)
 light('AREA', (0, .6, 2.86), (0, .9, 0), 38, (1, .8, .58), 1.1)
 light('AREA', (.2, 3.2, 2.9), (.2, 3.0, 0), 95, (.72, .88, 1), 1.2)
 w_ = bpy.data.worlds.new('W'); S.world = w_; w_.use_nodes = True
