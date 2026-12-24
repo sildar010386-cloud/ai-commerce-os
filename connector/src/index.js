@@ -67,7 +67,8 @@ const voiceHint = { current: null };
 const bridgeRef = { current: null };
 let waVersion;
 let auth = null;    // the session store of the current socket (flushed before a planned stop)
-async function makeSocket() {
+async function makeSocket({ full = false } = {}) {
+  const deep = full || FULL_SYNC;
   auth = await useDurableAuthState(AUTH_DIR, { BufferJSON, initAuthCreds, proto });
   const { state, saveCreds } = auth;
   if (!waVersion) {
@@ -82,10 +83,11 @@ async function makeSocket() {
     // even with a fresh session, so no QR is ever shown. The first install (windows/Chrome, no full sync) paired fine.
     // Default = that proven WhatsApp Web identity; the phone still sends the initial + recent history on pairing, and
     // shouldSyncHistoryMessage: () => true makes Baileys keep it (its default drops it when syncFullHistory is off).
-    // SYNC_FULL_HISTORY=1 opts into the macOS desktop identity (webSubPlatform DARWIN) for a deeper sync — experimental.
-    browser: FULL_SYNC ? Browsers.macOS('Desktop') : Browsers.windows('Chrome'),
+    // full (CRM button «Загрузить полную историю», see fullSync in bridge.js) or SYNC_FULL_HISTORY=1: the macOS desktop identity
+    // (webSubPlatform DARWIN) that Baileys documents for the full history; the bridge returns to the default when WhatsApp refuses it.
+    browser: deep ? Browsers.macOS('Desktop') : Browsers.windows('Chrome'),
     markOnlineOnConnect: false,          // keep push notifications on the owner's phone
-    syncFullHistory: FULL_SYNC,
+    syncFullHistory: deep,
     shouldSyncHistoryMessage: () => true,
     patchMessageBeforeSending: (msg) => {
       // Voice-note waveform (see bridge.js voiceHint): Baileys overwrites it with undefined when it cannot decode the audio.

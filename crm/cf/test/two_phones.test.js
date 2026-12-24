@@ -258,3 +258,17 @@ test('history request with two phones is anchored on a message of the phone that
   const o = await db.prepare("SELECT text FROM outbox WHERE contact_id = ? AND type = 'history'").bind(x.id).first();
   assert.notEqual(JSON.parse(o.text).oldest.id, 'OTHERPHONE');
 });
+
+test('full history: only for phone 2, the mark reaches the connector and is acknowledged; the ordinary reload has no mark', { skip }, async () => {
+  assert.equal((await admin('POST', '/api/wa-server/reload-history', { slot: 1, full: true })).status, 400);
+  const go = async (body) => {
+    assert.equal((await admin('POST', '/api/wa-server/reload-history', body)).status, 200);
+    const url = '/api/connector/outbox?ready=0&instance=ffff2222';
+    const o = await (await conn(token2, 'GET', url)).json();
+    await conn(token2, 'POST', '/api/connector/state', { state: 'relinking', commandId: o.commandId, instance: 'ffff2222' });
+    assert.equal((await db.prepare('SELECT pending_command FROM connector WHERE id = 2').first()).pending_command, '');
+    return o;
+  };
+  assert.deepEqual([(await go({ slot: 2, full: true })).full, (await go({ slot: 2 })).full], [true, false]);
+  await conn(token2, 'POST', '/api/connector/state', { state: 'open', phone: P3, instance: 'ffff2222' });
+});

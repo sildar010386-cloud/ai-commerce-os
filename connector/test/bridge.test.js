@@ -445,6 +445,54 @@ test('close code 440 (connection replaced): loud log, state replaced posted, 30 
   assert.equal(t.sockets.length, 2, 'it comes back after the wait');
 });
 
+test('full history: the command switches the socket to the full mode; it survives a restart; few messages per chat; an ordinary relink ends it', async () => {
+  const modes = [], sockets = [];
+  const makeSocket = async (o) => { modes.push(!!(o && o.full)); const s = fakeSock(); sockets.push(s); return s; };
+  const log = logSink();
+  const t = setup({ makeSocket, log });
+  await t.bridge.connect(); sockets[0].ev.emit('connection.update', { connection: 'open' }); await tick();
+  t.setOutbox({ items: [], command: 'relink', commandId: 'abc123full', full: true });
+  await t.bridge.pollOnce();
+  assert.deepEqual(modes, [false, true]);
+  assert.ok(t.calls.state.some((x) => x.state === 'relinking' && x.commandId === 'abc123full'));
+  closeWith(sockets[1], 515, 'restart required');                      // the normal step after the QR is scanned
+  for (let i = 0; i < 6; i++) await tick();
+  assert.deepEqual(modes, [false, true, true]);
+  sockets[2].ev.emit('connection.update', { connection: 'open' }); await tick(); await tick();
+  const now = Math.floor(Date.now() / 1000), W = '@s.whatsapp.net';
+  const messages = Array.from({ length: 50 }, (_, i) => ({ key: { remoteJid: '77072220001' + W, fromMe: false, id: 'F' + i }, message: { conversation: 'т' + i }, messageTimestamp: now - i }));
+  sockets[2].ev.emit('messaging-history.set', { messages, contacts: [], chats: [{ id: '77072220009' + W, conversationTimestamp: now - 900 * 86400 }], syncType: 2, progress: 10 });
+  for (let i = 0; i < 20; i++) await tick();
+  assert.equal(t.calls.events.filter((e) => e.kind === 'history').length, 20);
+  assert.deepEqual(t.calls.events.filter((e) => e.kind === 'chat').map((e) => e.waId), ['77072220009']);
+  // a later 428 is an ordinary drop: the session is kept
+  const wiped = t.wiped();
+  for (let k = 0; k < 4; k++) { closeWith(sockets.at(-1), 428, 'Connection Closed'); for (let i = 0; i < 6; i++) await tick(); }
+  assert.equal(t.wiped(), wiped); assert.equal(modes.at(-1), true);
+  // the program restarts: same state folder, same mode
+  const modes2 = [];
+  const t2 = setup({ stateDir: t.dir, makeSocket: async (o) => { modes2.push(!!(o && o.full)); return fakeSock(); } });
+  await t2.bridge.connect();
+  assert.deepEqual(modes2, [true]);
+  await t.bridge.relink('def456');
+  assert.equal(modes.at(-1), false);
+  assert.equal(fs.existsSync(path.join(t.dir, 'fullsync.json')), false);
+});
+
+test('full history refused by WhatsApp (428 before the first open): back to the ordinary connection with a new QR and a note for the CRM', async () => {
+  const modes = [], sockets = [];
+  const t = setup({ makeSocket: async (o) => { modes.push(!!(o && o.full)); const s = fakeSock(); sockets.push(s); return s; } });
+  await t.bridge.connect(); sockets[0].ev.emit('connection.update', { connection: 'open' }); await tick();
+  await t.bridge.relink('aaafull', true);
+  for (let k = 0; k < 2; k++) { closeWith(sockets.at(-1), 428, 'Connection Terminated'); for (let i = 0; i < 10; i++) await tick(); }
+  assert.deepEqual(modes, [false, true, true, false]);
+  assert.equal(t.wiped(), 2, 'the half-made session is wiped');
+  sockets.at(-1).ev.emit('connection.update', { qr: 'Q' }); for (let i = 0; i < 4; i++) await tick();
+  assert.match(t.calls.state.find((x) => x.qr).lastError, /не принял режим полной истории/);
+  sockets.at(-1).ev.emit('connection.update', { connection: 'open' }); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(t.calls.state.at(-1).lastError, '');
+});
+
 test('relink when the socket is NOT open (closed, logout throws): still acknowledges, wipes auth and starts a socket that yields a QR', async () => {
   const log = logSink();
   const t = setup({ log });

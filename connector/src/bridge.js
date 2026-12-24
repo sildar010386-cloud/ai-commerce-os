@@ -20,6 +20,12 @@ const HISTORY_BATCH = 15;
 const SYNC_ON_DEMAND = 6;                 // proto HistorySyncType.ON_DEMAND
 const ON_DEMAND_PER_CHAT = 1000;          // one on-demand answer holds one page (<= 50) of one chat
 const EMPTY_CHATS_CAP = 8000;             // chats WITHOUT messages that a pairing sends to the CRM (one D1 row each)
+// Full history (every chat of the phone): fewer messages per chat, so that the free D1 write limit (100 000 rows a day) holds for
+// thousands of chats; older messages of one chat are loaded on demand.
+const FULL_PER_CHAT = 20, FULL_CAP = 9000;
+const FULL_REFUSED = new Set([400, 401, 403, 405, 428]);
+const FULL_TRIES = 2;                     // refused this many times before the first open: back to the ordinary identity
+const FULL_NOTICE = 'WhatsApp не принял режим полной истории, программа вернулась к обычному подключению. Отсканируйте новый QR-код.';
 const REQ_KEEP_MS = 15 * 60000;           // an on-demand request nobody answered is forgotten after this
 
 export function createBridge({
@@ -77,6 +83,14 @@ export function createBridge({
     if (!v) return undefined;
     try { info(`retry: resending our message to ${maskId(String(key.remoteJid || '').split('@')[0])}`); return decodeMessage(v.m); } catch (e) { return undefined; }
   };
+  // The full-history identity belongs to the session: it must survive a restart of the program, so it is kept in fullsync.json.
+  const fullFile = stateDir ? path.join(stateDir, 'fullsync.json') : '';
+  let fullSync = false, fullOpened = false, fullFails = 0, fullNotice = '';
+  try { if (fullFile && fs.existsSync(fullFile)) { fullSync = true; fullOpened = JSON.parse(fs.readFileSync(fullFile, 'utf8')).opened === true; } } catch (e) { /* ignore */ }
+  const setFullSync = (on, opened = false) => {
+    fullSync = on; fullOpened = opened; fullFails = 0;
+    try { if (fullFile) { if (on) fs.writeFileSync(fullFile, JSON.stringify({ opened })); else fs.rmSync(fullFile, { force: true }); } } catch (e) { /* ignore */ }
+  };
   const doneOutbox = new Map();   // outbox id -> extMsgId, protects against double sending when an ack got lost
   const lids = new Set();
   const pendingBlobs = new Set();  // history-sync blobs being downloaded by harvestHistory: messaging-history.set waits for them
@@ -132,7 +146,7 @@ export function createBridge({
   const trim = (map) => { while (map.size > 500) map.delete(map.keys().next().value); };
   const postState = async (extra) => {
     try {
-      const le = queue && typeof queue.lastError === 'function' ? { lastError: queue.lastError() } : {};
+      const le = queue && typeof queue.lastError === 'function' ? { lastError: queue.lastError() || fullNotice } : {};
       await crm.state(Object.assign({ state, version }, ownPhone && state === 'open' ? { phone: ownPhone, name: ownName } : {}, le, extra));
     }
     catch (e) { log.warn && log.warn('state post failed: ' + e.message); }
@@ -149,7 +163,7 @@ export function createBridge({
     drain(sock);
     const my = ++gen;
     let s;
-    try { s = await makeSocket(); }
+    try { s = await makeSocket({ full: fullSync }); }
     catch (e) { log.error && log.error('socket start failed: ' + e.message); return scheduleReconnect(my); }
     if (my !== gen) { try { s.end && s.end(undefined); } catch (e) { /* ignore */ } return; }
     sock = s;
@@ -261,7 +275,9 @@ export function createBridge({
     if (u.connection === 'connecting' && state !== 'qr') state = 'connecting';
     if (u.connection === 'open') {
       readOwn();
-      info(`conn: open as +${ownPhone || '?'}`);
+      info(`conn: open as +${ownPhone || '?'}${fullSync ? ' (full history)' : ''}`);
+      fullNotice = '';
+      if (fullSync && !fullOpened) setFullSync(true, true);
       state = 'open'; reconnectN = 0; historyCount = 0;
       liveSince = lastOnline;          // 0 right after pairing: what WhatsApp then sends is history
       if (liveSince) info(`conn: messages since ${new Date(liveSince).toISOString()} (offline period) count as new`);
@@ -273,6 +289,13 @@ export function createBridge({
       const err = u.lastDisconnect && u.lastDisconnect.error;
       const code = err && err.output && err.output.statusCode;
       if (relinking) return;
+      if (fullSync && !fullOpened && FULL_REFUSED.has(code) && ++fullFails >= FULL_TRIES) {
+        log.warn && log.warn(`full history: refused by WhatsApp (code ${code}), back to the ordinary connection`);
+        setFullSync(false);
+        fullNotice = FULL_NOTICE;
+        return freshStart(my, 'logged_out');
+      }
+      if (fullSync && !fullOpened && FULL_REFUSED.has(code)) { state = 'closed'; return scheduleReconnect(my, 1000); }
       if (code === LOGGED_OUT) return freshStart(my, 'logged_out');
       if (code === REPLACED) {
         // Another connector (or WhatsApp Web session of this device) took the session over: do not fight it, wait.
@@ -291,6 +314,7 @@ export function createBridge({
   // The phone removed this linked device (or the number is gone): forget the session and show a new QR.
   async function freshStart(my, reason) {
     info(`conn: ${reason}: wiping the session, a new QR will follow`);
+    if (fullSync) setFullSync(false);      // the next QR is an ordinary one
     state = reason; ownPhone = ''; ownName = '';
     await postState();
     try { await wipeAuth(); } catch (e) { log.error && log.error('wipe auth failed: ' + e.message); }
@@ -298,10 +322,10 @@ export function createBridge({
     return scheduleReconnect(my, 1000);
   }
 
-  async function relink(commandId = '') {
+  async function relink(commandId = '', full = false) {
     if (relinking) return;
     relinking = true; drain(sock); gen++;
-    info(`relink: command received${commandId ? ' (' + commandId + ')' : ''}, socket state was ${state}`);
+    info(`relink: command received${commandId ? ' (' + commandId + ')' : ''}, socket state was ${state}${full ? ', full history' : ''}`);
     // Acknowledge first: the CRM keeps the command pending until it hears this (a duplicate process cannot swallow it silently).
     state = 'relinking';
     await postState(commandId ? { commandId } : {});
@@ -310,6 +334,7 @@ export function createBridge({
     try { sock && sock.end && sock.end(undefined); } catch (e) { /* ignore */ }
     forgetOnline();
     try { await wipeAuth(); info('relink: auth wiped'); } catch (e) { log.error && log.error('relink: wipe auth failed: ' + short(e && e.message, 150)); }
+    setFullSync(full); fullNotice = '';
     state = 'logged_out'; ownPhone = ''; ownName = ''; reconnectN = 0;
     await postState();
     relinking = false;
@@ -507,10 +532,11 @@ export function createBridge({
     await announce(found.fresh);
     // ON_DEMAND = the phone's answer to fetchMessageHistory (a page of ONE chat, no cap, no age limit: it was asked for)
     const onDemand = !!h.peerDataRequestSessionId || toNum(h.syncType) === SYNC_ON_DEMAND;
-    const room = onDemand ? ON_DEMAND_PER_CHAT : HISTORY_CAP - historyCount;
+    const cap = fullSync ? FULL_CAP : HISTORY_CAP;
+    const room = onDemand ? ON_DEMAND_PER_CHAT : cap - historyCount;
     const events = [];
     if (room > 0) {
-      const picked = selectHistory((h.messages || []).map(withPhone), { days: onDemand ? 36500 : HISTORY_DAYS, cap: room, perChat: HISTORY_PER_CHAT });
+      const picked = selectHistory((h.messages || []).map(withPhone), { days: onDemand ? 36500 : HISTORY_DAYS, cap: room, perChat: fullSync && !onDemand ? FULL_PER_CHAT : HISTORY_PER_CHAT });
       for (const m of picked) {
         const mapped = mapMessage(m, { ownPhone, kind: 'history' });
         if (!mapped) continue;
@@ -549,7 +575,7 @@ export function createBridge({
         answered = ` (request ${rq.outboxId} answered)`;
       }
     }
-    info(`history: ${events.length} messages from ${new Set(events.map((e) => e.waId)).size} chats, ${empty} chats without messages, ${(h.contacts || []).length} contacts, syncType ${h.syncType}, progress ${h.progress}, total kept ${historyCount}/${HISTORY_CAP}${onDemand ? ', on demand' + answered : ''}`);
+    info(`history: ${events.length} messages from ${new Set(events.map((e) => e.waId)).size} chats, ${empty} chats without messages, ${(h.contacts || []).length} contacts, syncType ${h.syncType}, progress ${h.progress}, total kept ${historyCount}/${cap}${onDemand ? ', on demand' + answered : ''}`);
     for (let i = 0; i < all.length; i += HISTORY_BATCH) await emit(all.slice(i, i + HISTORY_BATCH));
     if (!onDemand) scheduleFinalPass();
   }
@@ -665,7 +691,7 @@ export function createBridge({
         // The CRM repeats the command until it is acknowledged: a command already executed is only acknowledged again.
         if (res.commandId && res.commandId === lastCommandId) { await postState({ commandId: res.commandId }); return; }
         lastCommandId = res.commandId ? String(res.commandId) : '';
-        await relink(lastCommandId);
+        await relink(lastCommandId, res.full === true);
         return;
       }
       if (res && res.command === 'update') {

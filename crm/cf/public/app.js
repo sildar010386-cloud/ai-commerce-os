@@ -1887,7 +1887,9 @@ function wsDownloadedHTML(sv, slot) {
 function wsReloadHTML(sv, slot) {
   return '<div class="ws-opt"><div class="ws-opt-h">Старые чаты из телефона</div>' +
     '<div class="muted fs14">WhatsApp отдаёт список старых чатов только один раз, в момент привязки (как при входе в WhatsApp Web). Если они не появились, нажмите кнопку: программа заново привяжется к <b>тому же</b> телефону, покажет новый QR-код, а после сканирования загрузит старые чаты. Номер для ссылок /wa не меняется.</div>' +
-    wsButton('ws-reload', slot, 'Загрузить старые чаты заново', '', !(sv && sv.installed)) + '</div>';
+    wsButton('ws-reload', slot, 'Загрузить старые чаты заново', '', !(sv && sv.installed)) +
+    (slot === 2 ? '<div class="muted fs14">Обычная загрузка отдаёт только последние чаты. <b>Полная история</b> просит у телефона все чаты. Это проба: если WhatsApp откажет, программа сама вернётся к обычному подключению и покажет новый QR-код. Сначала нажмите «Обновить программу сейчас».</div>' +
+      wsButton('ws-reload-full', slot, 'Загрузить полную историю', '', !(sv && sv.installed)) : '') + '</div>';
 }
 function wsToolsHTML(sv, slot) {
   var off = !(sv && sv.installed);
@@ -2293,6 +2295,15 @@ var ACTIONS = {
     if (!window.confirm('Телефон ' + slot + ': загрузить старые чаты заново?\n\nПрограмма отвяжется от WhatsApp и покажет новый QR-код. Отсканируйте его ТЕМ ЖЕ телефоном (WhatsApp Business → Связанные устройства → Привязать устройство). Старые чаты загрузятся за несколько минут, сообщения и ссылки /wa останутся как есть. Пока идёт переподключение (1–2 минуты), новые сообщения придут чуть позже.')) return;
     try {
       await api('POST', '/api/wa-server/reload-history', { slot: slot });
+      toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
+      await serverRefresh();
+    } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
+  },
+  'ws-reload-full': async function (t) {
+    var slot = Number(t.dataset.slot) || 2;
+    if (!window.confirm('Телефон ' + slot + ': загрузить полную историю?\n\nПрограмма отвяжется от WhatsApp и покажет новый QR-код. Отсканируйте его ТЕМ ЖЕ телефоном. Телефон держите на зарядке, на Wi-Fi, с открытым WhatsApp. Загрузка может идти час и дольше. Чаты и сообщения, которые уже есть в CRM, останутся.')) return;
+    try {
+      await api('POST', '/api/wa-server/reload-history', { slot: slot, full: true });
       toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }

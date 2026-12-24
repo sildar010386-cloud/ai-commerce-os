@@ -2946,7 +2946,7 @@ async function connectorOutbox(env, slot, url) {
       }
     } else if (!aliveOther || cur.instance === inst) {
       // The command stays pending until this instance acknowledges it (state 'relinking' + commandId).
-      return json({ items: [], command: 'relink', commandId: cur.command_id || '' });
+      return json({ items: [], command: 'relink', commandId: cur.command_id || '', full: /full$/.test(cur.command_id || '') });
     }
   }
   // Housekeeping: stuck 'sending' items return to the queue (max 3 attempts), very old queued items expire.
@@ -3153,11 +3153,16 @@ async function waServerApi(req, env, url, user) {
   // after linking), the current number is NOT switched.
   if (p === '/api/wa-server/relink' || p === '/api/wa-server/reload-history') {
     const relink = p === '/api/wa-server/relink';
-    const row = await slotRow(env, await readJson(req));
+    const body = await readJson(req);
+    const row = await slotRow(env, body);
     if (!row.token_hash) fail(409, 'Сервер WhatsApp ещё не подключён: сначала создайте ключ и установите сервер.');
+    // Full history (every old chat): a trial on phone 2 only (owner, 2026-12-24). The mark travels at the end of the command id
+    // (hex never contains 'full'), so no new column is needed.
+    const full = !relink && body.full === true;
+    if (full && row.id !== 2) fail(400, 'Полная история пока включается только для Телефона 2.');
     await env.DB.batch([
-      env.DB.prepare("UPDATE connector SET pending_command = 'relink', command_id = lower(hex(randomblob(6))), switch_on_open = ?, state = 'relinking', qr_data = '', qr_at = '' WHERE id = ?").bind(relink ? 1 : 0, row.id),
-      auditStmt(env, user.email, relink ? 'wa-server-relink' : 'wa-server-reload-history', null, null, detailOf(row.id))
+      env.DB.prepare("UPDATE connector SET pending_command = 'relink', command_id = lower(hex(randomblob(6))) || ?, switch_on_open = ?, state = 'relinking', qr_data = '', qr_at = '' WHERE id = ?").bind(full ? 'full' : '', relink ? 1 : 0, row.id),
+      auditStmt(env, user.email, relink ? 'wa-server-relink' : 'wa-server-reload-history', null, null, detailOf(row.id, full ? 'full' : ''))
     ]);
     return json({ ok: true });
   }
