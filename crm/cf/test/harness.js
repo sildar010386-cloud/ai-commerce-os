@@ -54,7 +54,7 @@ export default {
 const almaty = (hour, minute = 0) => Math.floor((Date.now() + 5 * 3600000) / 86400000) * 86400000 - 5 * 3600000 + hour * 3600000 + minute * 60000;
 
 async function start(extra = {}) {
-  const names = ['worker.js', 'wa.js', 'source.js', 'extract.js', 'fx.js', 'connector_script.js', 'connector_windows.js', 'clients.js', 'agent.js'];
+  const names = ['worker.js', 'wa.js', 'source.js', 'extract.js', 'fx.js', 'connector_script.js', 'connector_windows.js', 'clients.js', 'agent.js', 'notify.js'];
   const mf = new Miniflare({
     ...extra,
     modules: [{ type: 'ESModule', path: 'entry.js', contents: WRAPPER }].concat(names.map((f) => ({ type: 'ESModule', path: f, contents: fs.readFileSync(path.join(SRC, f), 'utf8') }))),

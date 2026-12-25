@@ -209,7 +209,7 @@ root.ClientsUI = function (x) {
       view: 'list', list: null, q: { q: '', bought: '', product: '', status: '', client: '', olderMonths: '', optout: '' }, page: 0, sel: {}, seq: 0,
       imp: { paste: '', table: null, map: null, rows: null, kind: '', name: '', mode: 'no', russia: false, num: '', done: 0, busy: false, res: null, error: '' }, crm: '',
       send: null, form: null, batch: null, size: 25, num: 0, sending: false,
-      agent: null, cards: {}, core: null, fee: null, test: { msgs: [], text: '', busy: false }, draftBusy: false, err: ''
+      agent: null, tg: { token: '', chat: '', list: null }, cards: {}, core: null, fee: null, test: { msgs: [], text: '', busy: false }, draftBusy: false, err: ''
     };
   }
   fresh();
@@ -498,6 +498,7 @@ root.ClientsUI = function (x) {
       (a.payLink ? '' : '<div class="notice">Нет ссылки на оплату: добавьте её в Настройках, иначе агент будет звать человека.</div>') +
       '<div class="card col12"><div class="fw6">Что делает агент</div><div class="row-flex">' + modes + '</div><div class="fw6">Кому отвечает</div><div class="row-flex">' + scopes + '</div>' +
       input('fee', B.fee, 'Доставка курьером по Алматы, ₸', ' inputmode="numeric"') + '<div><button type="button" class="btn" data-act="bx-fee">Сохранить доставку</button></div></div>' +
+      notifyHTML(a.notify) +
       '<div class="fw6">Сегодня</div><div class="kpis">' + k.map(function (v, i) { return '<div class="card kpi kc' + (i % 4 + 1) + '"><div class="k">' + v[0] + '</div><div class="v">' + v[1] + '</div></div>'; }).join('') + '</div>' +
       '<div class="card col12"><div class="fw6">Товары для агента</div>' + goods + '</div>' +
       '<div class="card col12"><div class="fw6">Как разговаривать и продавать</div>' + area('core', B.core || '', 'Текст для агента (пусто — короткий обычный)', a.defaultCore) +
@@ -505,6 +506,32 @@ root.ClientsUI = function (x) {
       '<div class="card col12"><div class="fw6">Проверить агента</div><small class="muted">Пишите как клиент. Никому ничего не отправляется.</small>' + talk +
       input('test.text', T.text, 'Сообщение клиента') + '<div class="row-flex"><button type="button" class="btn pri" data-act="bx-test"' + (T.busy ? ' disabled' : '') + '>' + (T.busy ? 'Думает…' : 'Спросить') + '</button>' +
       '<button type="button" class="btn" data-act="bx-test-clear">Начать заново</button></div></div>';
+  }
+  // Notices in Telegram (bot «Диана») for chats that only a person may answer.
+  function notifyHTML(n) {
+    if (!n) return '';
+    var T = B.tg;
+    var h = '<div class="card col12"><div class="fw6">Оповещения менеджеру в Telegram</div>' +
+      '<small class="muted">Про мази и Псодерм агент ничего не отвечает: в бот придёт оповещение, клиенту ответит менеджер.</small>' +
+      (n.ready ? '<div class="row-flex"><span class="badge bx-tag s-paid">подключено</span> ' + esc(n.bot) + ' → ' + esc(n.chatName || n.chat) + '</div>'
+        : '<div class="notice">' + (n.bot ? 'Бот ' + esc(n.bot) + ' подключён. Осталось выбрать группу.' : 'Оповещения не подключены: вставьте токен бота «Диана».') + '</div>') +
+      (n.error ? '<div class="notice bad" role="alert">' + esc(n.error) + '</div>' : '') +
+      input('tg.token', T.token, n.bot ? 'Новый токен (только если меняете бота)' : 'Токен бота').replace('type="text" autocomplete="off"', 'type="password" autocomplete="new-password"') +
+      '<div><button type="button" class="btn' + (n.bot ? '' : ' pri') + '" data-act="bx-tg-token">Сохранить токен</button></div>';
+    if (n.bot) {
+      h += '<small class="muted">Напишите в группе менеджеров: /start' + esc(n.bot) + '. Потом нажмите «Найти группу».</small>' +
+        '<div class="row-flex"><button type="button" class="btn' + (n.ready ? '' : ' pri') + '" data-act="bx-tg-find">Найти группу</button>' +
+        (n.ready ? '<button type="button" class="btn" data-act="bx-tg-test">Отправить проверку</button>' : '') + '</div>';
+      if (T.list) {
+        h += T.list.length ? '<div class="row-flex">' + T.list.map(function (c) { return chip(c.id === n.chat, 'bx-tg-pick', c.id, esc(c.name)); }).join('') + '</div>'
+          : '<div class="muted">Групп не видно. Напишите команду в группе ещё раз или впишите её номер.</div>';
+      }
+      h += input('tg.chat', T.chat, 'Или номер группы вручную') + '<div><button type="button" class="btn" data-act="bx-tg-chat">Сохранить номер группы</button></div>';
+    }
+    return h + '</div>';
+  }
+  async function tgCall(body, ok) {
+    try { await api('POST', '/api/agent/notify', body); B.tg.token = ''; B.tg.chat = ''; toast(ok, 'ok'); await loadAgent(); } catch (e) { fail(e); }
   }
   function renderAgent() { return '<div class="h1">ИИ-менеджер</div>' + agentHTML(); }
   async function putAgent(body, ok) {
@@ -613,6 +640,14 @@ root.ClientsUI = function (x) {
       }
       putAgent(body);
     },
+    'bx-tg-token': function () { if (B.tg.token) tgCall({ token: B.tg.token }, 'Бот подключён'); },
+    'bx-tg-chat': function () { if (B.tg.chat) tgCall({ chat: B.tg.chat, chatName: '' }, 'Группа сохранена'); },
+    'bx-tg-pick': function (t) {
+      var c = (B.tg.list || []).filter(function (x) { return x.id === t.dataset.v; })[0];
+      if (c) tgCall({ chat: c.id, chatName: c.name }, 'Группа выбрана');
+    },
+    'bx-tg-find': async function () { try { B.tg.list = (await api('POST', '/api/agent/notify/find', {})).chats; paint(); } catch (e) { fail(e); } },
+    'bx-tg-test': async function () { try { await api('POST', '/api/agent/notify/test', {}); toast('Проверка отправлена в Telegram', 'ok'); } catch (e) { fail(e); } },
     'bx-scope': function (t) { putAgent({ scope: t.dataset.v }); },
     'bx-fee': function () { putAgent({ courierFee: Number(String(B.fee).replace(/\s/g, '')) }); },
     'bx-core': function () { putAgent({ core: B.core || '' }); },

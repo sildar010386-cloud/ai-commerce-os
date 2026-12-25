@@ -2,8 +2,10 @@
 // decided by code, never by the model. Client names, phones and message texts are never logged.
 // `H` holds the helpers of worker.js (set once by setup).
 
+import * as notify from './notify.js';
+
 let H = null;
-export function setup(helpers) { H = helpers; }
+export function setup(helpers) { H = helpers; notify.setup(helpers); }
 
 const iso = (ms) => new Date(ms).toISOString();
 const ALMATY_MS = 5 * 3600000;
@@ -38,6 +40,13 @@ export function blockedReason(text) {
   return BLOCKED_GOODS.test(t) ? BLOCKED_MSG : null;
 }
 export const isBlockedProduct = (text) => blockedReason(text) !== null;
+// Owner, 2026-12-25: about Псодерм and any other ointment the agent says nothing at all (no refusal either); a manager gets a notice
+// in Telegram and answers. The whole chat stays with people for a week after the last mention, by the client or by us.
+const OINTMENT = /(?:^|[^а-яәіңғүұқөһ])маз(?:ь|и|ей)|жақпа/;
+export const PERSON_REASON = 'Клиент пишет про мазь или Псодерм: отвечает менеджер';
+const PERSON_DAYS = 7;
+export const needsPerson = (text) => isBlockedProduct(text) || OINTMENT.test(normText(text));
+const personChat = (msgs) => msgs.some((m) => (!m.ts || Date.now() - Date.parse(m.ts) < PERSON_DAYS * 86400000) && needsPerson(m.body || m.caption || ''));
 
 const CLAIM_RE = /(?<![а-я])(?<!не )(?:вы|из|про|по|под)?леч(?:и|ат|ен|ебн)|исцел|от (?:псориаз|экзем|диабет|гриб|артрит|артроз|давлен|паразит|простатит|варикоз|геморро)|навсегда (?:избав|забуд)|жазылып кет|емдей|емдік|емдейді|жазады(?= (?:псориаз|экзема))/;
 const WARRANTY_RE = /гаранти|кепілдік|100\s*%/;
@@ -98,7 +107,7 @@ export const RULES = `Ты отвечаешь клиенту в WhatsApp от и
 - Отвечай на языке клиента (русский или казахский).
 - Только факты из карточек товаров ниже. Не придумывай цены, скидки, подарки, наличие, сроки доставки и свойства. Предлагай только товары из карточек.
 - Никаких медицинских обещаний: «лечит», «вылечит», гарантии, проценты. Вопросы о здоровье, беременности, детях, аллергии, побочных эффектах — action "handoff".
-- Товар с сильным гормоном, лекарственным веществом или без подтверждённого состава не продавай: честно скажи, что мы его здесь не предлагаем, такое решает врач, не советуй пользоваться долго и резко бросать без врача. action "handoff".
+- Товар с сильным гормоном, лекарственным веществом или без подтверждённого состава не продавай, не обсуждай и не отказывай: reply пустой, action "handoff", ответит менеджер.
 - Жалоба, возврат, торг, непонятный вопрос, просьба позвать человека — action "handoff".
 - На вопрос «вы бот?» честно ответь, что ты виртуальный помощник магазина и может подключиться человек.
 - Никогда не говори, что оплата получена: это подтверждает только человек.
@@ -183,8 +192,6 @@ async function askModel(env, model, messages) {
 }
 
 /* ---------- the rules applied to the answer ---------- */
-const REFUSAL = 'Это средство мы здесь не предлагаем: в нём сильный гормон или лекарственное вещество, либо состав не подтверждён. ' +
-  'Можно ли его применять, должен решать врач: не советуем пользоваться им долго и резко бросать без врача.';
 const KASPI_TEXT = 'Хорошо, выставим вам счёт в Kaspi. Сейчас подключится сотрудник.';
 const KASPI_RE = /(?:kaspi|каспи)[\s-]*(?:red|ред)|рассрочк|бөліп төле|сч[её]т\S*\s+(?:\S+\s+){0,2}на\s+(?:(?:мой|этот)\s+)?(?:номер|телефон)|(?:выставите|выставь|киньте|скиньте|пришлите)\s+(?:мне\s+)?сч[её]т/i;
 const SENSITIVE = [
@@ -230,7 +237,7 @@ function findCard(list, name) {
 export function applyRules(raw, { pending, sent, list, facts, cfg }) {
   const result = { text: '', action: ['none', 'pay', 'handoff'].includes(raw.action) ? raw.action : 'none', reason: plain(raw.reason).slice(0, 200), order: null };
   const handoff = (reason, text) => { result.action = 'handoff'; result.reason = reason; if (text !== undefined) result.text = text; return result; };
-  if (isBlockedProduct(pending)) return handoff('Спрашивают про товар, который не продаём', REFUSAL);
+  if (isBlockedProduct(pending)) return handoff(PERSON_REASON, '');
   if (KASPI_RE.test(pending)) return handoff('Выставьте счёт в Kaspi', KASPI_TEXT);
   let reply = String(raw.reply || '').slice(0, 1500);
   if (cfg.payLink) reply = reply.split(cfg.payLink).join('');        // the link is added by code only
@@ -316,6 +323,7 @@ function pendingText(msgs) {   // what the client wrote after our last message
 }
 // {text, action, reason, order} for a list of messages (oldest first). No writes.
 async function generate(env, cfg, msgs, facts) {
+  if (personChat(msgs)) return { text: '', action: 'handoff', reason: PERSON_REASON, order: null };   // the model is not asked
   const lastIn = [...msgs].reverse().find((m) => m.direction === 'in');
   const sent = msgs.filter((m) => m.direction === 'out' && m.status !== 'failed' && (!m.ts || Date.now() - Date.parse(m.ts) < 30 * 86400000)).map((m) => m.body || m.caption || '');
   if (lastIn && msgs[msgs.length - 1] === lastIn && ['image', 'document', 'voice', 'audio', 'video'].includes(lastIn.type)) {
@@ -355,7 +363,7 @@ export const FLAG_SQL = "(SELECT CASE WHEN d.action = 'handoff' THEN 'human' ELS
 
 /* ---------- jobs ---------- */
 const WAIT_MS = 8000, RETRY_MS = 60000, JOB_MAX_AGE_MS = 6 * 3600000;
-const AUTO_DAY_MAX = 30, HUMAN_PAUSE_MS = 2 * 3600000;
+const AUTO_DAY_MAX = 30, HUMAN_PAUSE_MS = 2 * 3600000, NOTICE_GAP_MS = 3 * 3600000;
 const utcDay = (ms) => iso(ms).slice(0, 10);
 
 // A live inbound message: ask for an answer in 8 s (the next message of the same burst moves the time).
@@ -367,7 +375,7 @@ export async function onInbound(env, contact, msg, optOut) {
   if (cfg.scope === 'base') {
     const phone = contact.id_kind === 'lid' ? '' : contact.ext_id;
     const b = phone ? await env.DB.prepare('SELECT 1 AS x FROM base_clients WHERE phone = ? AND sends > 0').bind(phone).first() : null;
-    if (!b) return;
+    if (!b && !needsPerson(msg.body || msg.caption || '')) return;      // the notice for a manager goes out for every client
   }
   await env.DB.prepare('UPDATE contacts SET agent_due_at = ?, agent_tries = 0 WHERE id = ?').bind(iso(Date.now() + WAIT_MS), contact.id).run();
 }
@@ -391,7 +399,7 @@ async function runJob(env, contactId) {
   const msgs = await history(env, contactId);
   const last = msgs[msgs.length - 1];
   if (!last || last.direction !== 'in') return;                    // somebody has already answered
-  if (cfg.quotaDay === utcDay(Date.now())) { await errorDraft(env, contactId, last.id, QUOTA_MSG, cfg.model); return; }
+  if (cfg.quotaDay === utcDay(Date.now()) && !personChat(msgs)) { await errorDraft(env, contactId, last.id, QUOTA_MSG, cfg.model); return; }
   let res;
   try { res = await generate(env, cfg, msgs, await clientFacts(env, c)); }
   catch (e) {
@@ -407,8 +415,28 @@ async function runJob(env, contactId) {
   const fresh = await env.DB.prepare('SELECT agent_due_at FROM contacts WHERE id = ?').bind(contactId).first();
   const newest = await env.DB.prepare('SELECT id, direction FROM messages WHERE contact_id = ? ORDER BY ts DESC, id DESC LIMIT 1').bind(contactId).first();
   if (!fresh || fresh.agent_due_at || newest.id !== last.id) return;
+  const tell = res.reason === PERSON_REASON && await noticeDue(env, contactId, msgs);
   const draftId = await saveDraft(env, contactId, last.id, res, 'draft', cfg.model);
+  if (tell) await sendNotice(env, c);
   if (cfg.mode === 'auto') await autoSend(env, c, draftId, last.id, res, msgs);
+}
+// One notice per question: not while a person is writing in the chat, and not again within 3 hours unless we have answered since.
+async function noticeDue(env, contactId, msgs) {
+  const now = Date.now();
+  const out = msgs.filter((m) => m.direction === 'out' && !m.by_bot).map((m) => Date.parse(m.ts)).filter(Boolean);
+  const lastOut = out.length ? Math.max(...out) : 0;
+  if (now - lastOut < HUMAN_PAUSE_MS) return false;
+  const since = iso(Math.max(lastOut, now - NOTICE_GAP_MS));
+  return !(await env.DB.prepare('SELECT 1 AS x FROM agent_drafts WHERE contact_id = ? AND reason = ? AND created_at > ?').bind(contactId, PERSON_REASON, since).first());
+}
+// No message text and only the last digits of the number: Telegram is outside the CRM.
+async function sendNotice(env, c) {
+  const n = c.number_id ? await env.DB.prepare('SELECT label, phone FROM wa_numbers WHERE id = ?').bind(c.number_id).first() : null;
+  const digits = c.id_kind === 'lid' ? '' : String(c.ext_id).slice(-4);
+  const site = await notify.origin(env);
+  await notify.send(env, ['🔔 Клиент пишет про мазь или Псодерм. Агент ему не отвечает, нужен менеджер.',
+    'Клиент: ' + (c.name || 'без имени') + (digits ? ' (номер на …' + digits + ')' : ''), n ? 'Пишет на номер: ' + (n.label || '…' + String(n.phone).slice(-4)) : '',
+    site ? 'Чаты CRM, пометка «Нужен человек»: ' + site : ''].filter(Boolean).join('\n'));
 }
 // Sends by itself only when nothing asks for a person. Anything doubtful stays a draft.
 async function autoSend(env, c, draftId, inId, res, msgs) {
@@ -446,7 +474,7 @@ async function overview(env) {
   ['drafts', 'sent', 'edited', 'dismissed', 'auto', 'handoffs', 'errors'].forEach((k) => { counts[k] = Number(today[k]) || 0; });
   return H.json({
     mode: cfg.mode, scope: cfg.scope, core: cfg.core, model: cfg.model, courierFee: cfg.courierFee, payLink: !!cfg.payLink,
-    quotaOut: cfg.quotaDay === utcDay(Date.now()), defaultCore: DEFAULT_CORE, today: counts, products: (products.results || []).map(productView)
+    quotaOut: cfg.quotaDay === utcDay(Date.now()), defaultCore: DEFAULT_CORE, today: counts, notify: await notify.view(env), products: (products.results || []).map(productView)
   });
 }
 function coreValue(v) {
@@ -593,6 +621,7 @@ export async function api(req, env, url, user) {
   H.requireAdmin(user);
   if (p === '/api/agent' && m === 'GET') return overview(env);
   if (p === '/api/agent' && m === 'PUT') return saveSettings(env, user, await H.readJson(req));
+  if ((p === '/api/agent/notify' || p.startsWith('/api/agent/notify/')) && m === 'POST') return notify.api(req, env, url, user);
   if (p === '/api/agent/test' && m === 'POST') return sandbox(env, await H.readJson(req));
   if ((mt = p.match(/^\/api\/agent\/products\/([0-9a-f]{16})$/)) && m === 'PATCH') {
     const cur = await env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(mt[1]).first();

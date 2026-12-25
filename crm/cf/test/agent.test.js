@@ -4,11 +4,27 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+let MfResponse = null;
+try { MfResponse = require('miniflare').Response; } catch (e) { /* skipped then */ }
 const { start, skip, almaty, phone, ORIGIN } = require('./harness.js');
 
 const load = (f) => import(pathToFileURL(path.join(__dirname, '../src', f)).href);
 const LINK = 'https://pay.example/kaspi';
 const CARD = { id: 'p1', name: 'Отпариватель', price: 9900, card: 'Ручной отпариватель, 1200 Вт.', composition: '', kind: 'thing', prices: [{ qty: 1, price: 9900, label: '1 шт' }, { qty: 2, price: 17800, label: '2 шт' }] };
+const TOKEN = '123456789:' + 'A'.repeat(35);
+const tg = { sent: [], fail: 0 };
+// Stands for api.telegram.org
+async function telegram(req) {
+  const url = new URL(req.url), method = url.pathname.split('/').pop();
+  const reply = (status, body) => new MfResponse(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  if (url.host !== 'api.telegram.org') return reply(404, {});
+  if (!url.pathname.startsWith('/bot' + TOKEN + '/')) return reply(401, { ok: false });
+  if (tg.fail) return reply(tg.fail, { ok: false });
+  if (method === 'getMe') return reply(200, { ok: true, result: { username: 'diana_test_bot' } });
+  if (method === 'getUpdates') return reply(200, { ok: true, result: [{ message: { chat: { id: -1001, title: 'Менеджеры' } } }] });
+  tg.sent.push(await req.json());
+  return reply(200, { ok: true, result: {} });
+}
 const ORDER = { product: 'отпариватель', qty: 2, name: 'Айгуль', city: 'Астана', address: 'ул. Тестовая, 1' };
 
 test('rules applied to the model answer', async () => {
@@ -55,7 +71,9 @@ test('rules applied to the model answer', async () => {
   assert.ok(pay(Object.assign({}, ORDER, { qty: 1 }), { sent: [first] }).text.includes(LINK));
   // blocked goods, promises, «payment received», health questions
   r = run({ reply: 'Конечно, есть', action: 'none' }, { pending: 'А Псодерм есть?' });
-  assert.equal(r.action, 'handoff'); assert.match(r.text, /сильный гормон/); assert.match(r.text, /врач/);
+  assert.deepEqual([r.action, r.text, r.reason], ['handoff', '', a.PERSON_REASON], 'silence, not a refusal');
+  for (const t of ['мазь есть?', 'Ещё 2 мази', 'мазьды алайын', 'psoderm']) assert.ok(a.needsPerson(t), t);
+  for (const t of ['крем есть?', 'отпариватель', 'размазался', 'маленький', 'алмаз']) assert.ok(!a.needsPerson(t), t);
   for (const reply of ['Возьмите мазь Псодерм', 'Крем вылечит за неделю', 'Гарантия 100%', 'Ваша оплата получена!', 'Переведите на 8 701 111 22 33']) {
     r = run({ reply, action: 'none' });
     assert.equal(r.action, 'handoff', reply); assert.equal(r.text, '', reply);
@@ -98,13 +116,61 @@ describe('agent in the CRM', { skip }, () => {
   const write = async (p, text, msg) => { await h.event(p, text, {}, msg); await h.at(h.now() + 10000); await h.online(); return h.poll(); };
   before(async () => {
     if (skip) return;
-    h = await start();
+    h = await start({ outboundService: telegram });
     productId = (await h.admin('POST', '/api/products', { name: 'Отпариватель', price: 9900 })).data.id;
     const r = await h.admin('PATCH', '/api/agent/products/' + productId, { kind: 'thing', card: 'Ручной отпариватель.', agentOk: true });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     await h.admin('PUT', '/api/settings', { payLink: LINK });
   });
   after(async () => { if (h) await h.mf.dispose(); });
+
+  test('ointments: the agent is silent, the manager gets one notice in Telegram; the token never comes back', async () => {
+    const ntf = (path, body) => h.admin('POST', '/api/agent/notify' + path, body || {});
+    assert.equal((await h.manager('POST', '/api/agent/notify', { token: TOKEN })).status, 403);
+    assert.equal((await ntf('/test')).status, 409);
+    assert.equal((await ntf('', { token: 'abc' })).status, 400);
+    let r = await ntf('', { token: '999999999:' + 'B'.repeat(35) });
+    assert.deepEqual([r.status, /токен/.test(r.data.error)], [400, true]);
+    r = await ntf('', { token: TOKEN });
+    assert.deepEqual([r.data.notify.bot, r.data.notify.ready], ['@diana_test_bot', false]);
+    assert.deepEqual((await ntf('/find')).data.chats, [{ id: '-1001', name: 'Менеджеры' }]);
+    assert.equal((await ntf('', { chat: '-1001', chatName: 'Менеджеры' })).data.notify.ready, true);
+    assert.equal((await ntf('/test')).status, 200);
+    for (const p of ['/api/agent', '/api/settings']) assert.ok(!JSON.stringify((await h.admin('GET', p)).data).includes(TOKEN), p);
+
+    await settings({ mode: 'auto', confirm: 'АВТО', scope: 'base' });      // «base»: the client was never written to
+    tg.sent = [];
+    await h.T({ calls: [], replies: [say('Мы такое не продаём')] });
+    const p = phone(590);
+    await write(p, 'Здравствуйте, Псодерм есть?');
+    assert.equal((await h.T()).calls.length, 0, 'the model is not asked');
+    assert.equal((await h.poll()).length, 0, 'nothing is sent to the client');
+    assert.deepEqual([(await drafts(p)).pop().text, tg.sent.length], ['', 1]);
+    const text = tg.sent[0].text;
+    assert.match(text, /мазь или Псодерм/); assert.ok(text.includes('…' + p.slice(-4)) && text.includes(ORIGIN));
+    assert.ok(!text.includes(p) && !text.includes('Здравствуйте'), 'neither the full number nor the message');
+    await write(p, 'сколько стоит?');
+    assert.equal(tg.sent.length, 1, 'one notice per question');
+    await settings({ scope: 'all' });
+    const chat = await chatOf(p);
+    await h.admin('POST', `/api/chats/${chat.id}/send`, { text: 'Отвечу вам' });
+    for (const it of await h.poll()) await h.ack(it.id);
+    await write(p, 'а две штуки?');
+    assert.equal(tg.sent.length, 1, 'a person is in the chat');
+    await h.at(h.now() + 4 * 3600000);
+    await write(p, 'алло?');
+    assert.deepEqual([tg.sent.length, (await h.poll()).length, (await h.T()).calls.length], [2, 0, 0], 'later: a new notice, still no answer');
+    // Telegram refuses: the chat is still marked, the page shows why
+    tg.fail = 403;
+    await write(phone(591), 'мазь есть?');
+    assert.equal((await drafts(phone(591))).pop().action, 'handoff');
+    assert.match((await h.admin('GET', '/api/agent')).data.notify.error, /добавьте его/);
+    tg.fail = 0;
+    await settings({ mode: 'off', scope: 'base' });
+    await h.db.prepare('DELETE FROM outbox').run();
+    await h.T({ now: almaty(12), calls: [], replies: [] });
+    await h.at(almaty(12));
+  });
 
   test('off by default; scope «base» answers only people we wrote to; «all» answers everyone, one draft per burst', async () => {
     await write(phone(501), 'Здравствуйте');
@@ -240,7 +306,7 @@ describe('agent in the CRM', { skip }, () => {
     assert.ok(!JSON.stringify((await h.manager('GET', '/api/settings')).data).includes('agent_core'));
     const before = (await h.one('SELECT COUNT(*) AS n FROM agent_drafts')).n;
     r = await h.admin('POST', '/api/agent/test', { messages: [{ role: 'client', text: 'есть фито-таблетки?' }] });
-    assert.equal(r.data.action, 'handoff'); assert.match(r.data.reply, /не предлагаем/);
+    assert.deepEqual([r.data.action, r.data.reply], ['handoff', '']);
     r = await h.hook('/api/hooks/agent-config', { core: 'Секретный текст', model: '@cf/meta/llama-3.1-8b-instruct', cards: [{ name: 'отпариватель', card: 'Новая карточка', agent_ok: true }, { name: 'Нет такого', card: 'x' }] });
     assert.equal(r.status, 200);
     assert.deepEqual([r.data.cards[0].ok, r.data.cards[1].error], [true, 'Товар не найден']);

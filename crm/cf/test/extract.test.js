@@ -74,7 +74,7 @@ let mf, db, cookie;
 before(async () => {
   if (!Miniflare) return;
   mf = new Miniflare({
-    modules: ['worker.js', 'wa.js', 'source.js', 'extract.js', 'fx.js', 'connector_script.js', 'connector_windows.js', 'clients.js', 'agent.js'].map((f) => ({ type: 'ESModule', path: f, contents: fs.readFileSync(path.join(SRC, f), 'utf8') })),
+    modules: ['worker.js', 'wa.js', 'source.js', 'extract.js', 'fx.js', 'connector_script.js', 'connector_windows.js', 'clients.js', 'agent.js', 'notify.js'].map((f) => ({ type: 'ESModule', path: f, contents: fs.readFileSync(path.join(SRC, f), 'utf8') })),
     compatibilityDate: '2025-01-15', d1Databases: { DB: 'extractdb' }, bindings: { CRM_API_KEY: KEY }
   });
   db = await mf.getD1Database('DB');
