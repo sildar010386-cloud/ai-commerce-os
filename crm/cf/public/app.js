@@ -1283,7 +1283,7 @@ function sendTrackManual(o) {
 
 /* ---------- Inbox: chats ---------- */
 function freshChat() {
-  return { list: [], phones: [], unreadTotal: 0, filter: 'all', q: '', openId: null, thread: null, draft: '', sending: false, loaded: false, error: '', seq: 0, sig: '', rec: null };
+  return { list: [], older: [], more: false, phone: 0, phones: [], unreadTotal: 0, filter: 'all', q: '', openId: null, thread: null, draft: '', sending: false, loaded: false, error: '', seq: 0, sig: '', rec: null };
 }
 var chatSearchTimer = null;
 var CHAT_FILTERS = [['all', 'Все'], ['unread', 'Непрочитанные'], ['target', 'Таргет'], ['organic', 'Органика'], ['old', 'Старые']];
@@ -1351,17 +1351,45 @@ async function chatSetNumber(value) {
   chatsLoadList();
 }
 
+// The polled first page plus the pages opened with «Показать ещё» (a chat that moved up is shown once, at its new place).
+function chatAll() {
+  var C = S.chat, seen = {};
+  C.list.forEach(function (c) { seen[c.id] = 1; });
+  return C.list.concat(C.older.filter(function (c) { return seen[c.id] ? false : (seen[c.id] = 1); }));
+}
+function chatPhoneChipsHTML() {
+  var C = S.chat;
+  if (chatPhones().length < 2) return '';
+  return [[0, 'Оба телефона'], [1, 'Телефон 1'], [2, 'Телефон 2']].map(function (f) {
+    return '<button type="button" class="chip' + (C.phone === f[0] ? ' on' : '') + '" data-act="chat-phone" data-f="' + f[0] + '">' + f[1] + '</button>';
+  }).join('');
+}
+function chatQuery() {
+  var C = S.chat;
+  return '?filter=' + encodeURIComponent(C.filter) + (C.phone ? '&phone=' + C.phone : '') + (C.q.trim() ? '&q=' + encodeURIComponent(C.q.trim()) : '');
+}
+async function chatMore(btn) {
+  var C = S.chat, rows = chatAll(), last = rows[rows.length - 1], my = chatQuery();
+  if (!last || btn.disabled) return;
+  btn.disabled = true; btn.textContent = 'Загружаю…';
+  try {
+    var d = await api('GET', '/api/chats' + my + '&before=' + encodeURIComponent(last.lastAt || '') + '&beforeId=' + last.id);
+    if (S.chat !== C || my !== chatQuery()) return;
+    C.older = C.older.concat(d.chats || []); C.olderMore = !!d.more;
+  } catch (e) { toast(e.message, 'err'); }
+  chatsPaintList();
+}
 function chatRowsHTML() {
   var C = S.chat;
   if (!C.loaded) return '<div class="empty">Загружаем…</div>';
   if (C.error) return '<div class="notice">Не загрузилось: ' + esc(C.error) + '</div>';
-  if (!C.list.length) return phonesNoticeHTML() + '<div class="empty">' + (C.q || C.filter !== 'all' ? 'Ничего не найдено.' : 'Чатов пока нет. Они появятся, когда клиенты напишут на подключённый номер WhatsApp.') + '</div>';
-  return phonesNoticeHTML() + C.list.map(function (c) {
+  if (!C.list.length) return phonesNoticeHTML() + '<div class="empty">' + (C.q || C.phone || C.filter !== 'all' ? 'Ничего не найдено.' : 'Чатов пока нет. Они появятся, когда клиенты напишут на подключённый номер WhatsApp.') + '</div>';
+  return phonesNoticeHTML() + chatAll().map(function (c) {
     return '<button type="button" class="crow' + (C.openId === c.id ? ' on' : '') + (c.unread ? ' unr' : '') + '" data-act="chat-open" data-id="' + c.id + '">' +
       '<span class="cr1"><b>' + esc(chatName(c)) + '</b><small>' + esc(chatTime(c.lastAt)) + '</small></span>' +
       '<span class="cr2"><span class="prev">' + esc(c.preview || '') + '</span>' + (c.unread ? '<span class="ubadge">' + esc(c.unread) + '</span>' : '') + '</span>' +
       '<span class="cr3">' + (c.agentFlag === 'human' ? '<span class="badge bx-tag s-pay">Нужен человек</span> ' : c.agentFlag === 'reply' ? '<span class="badge bx-tag s-accepted">Есть ответ</span> ' : '') + chatSrcBadge(c) + phoneTag(c) + (c.numberLabel ? ' <small>' + esc(c.numberLabel) + (c.numberStatus === 'blocked' ? ' (заблокирован)' : '') + '</small>' : '') + '</span></button>';
-  }).join('');
+  }).join('') + ((C.older.length ? C.olderMore : C.more) ? '<div class="chat-older"><button type="button" class="btn sm" data-act="chat-more">Показать ещё чаты</button></div>' : '');
 }
 
 function noMedia(label, m) { return '<i>' + (m.body ? esc(m.body) : label + ' (вложение недоступно)') + '</i>'; }
@@ -1511,7 +1539,8 @@ function renderChats() {
     return '<button type="button" class="chip' + (C.filter === f[0] ? ' on' : '') + '" data-act="chat-filter" data-f="' + f[0] + '">' + f[1] + '</button>';
   }).join('');
   return '<div class="chats' + (C.openId != null ? ' thread-open' : '') + '" id="chats">' +
-    '<div class="card chat-list"><div class="chat-tools"><div class="row-flex chat-chips">' + chips + '</div>' +
+    '<div class="card chat-list"><div class="chat-tools"><div class="row-flex chat-chips' + (chatPhoneChipsHTML() ? '' : ' hide') + '" id="chat-phones">' + chatPhoneChipsHTML() + '</div>' +
+    '<div class="row-flex chat-chips">' + chips + '</div>' +
     '<label class="sr" for="chat-search">Поиск по чатам</label><input id="chat-search" type="search" placeholder="Поиск: имя, телефон, текст" value="' + esc(C.q) + '" autocomplete="off"></div>' +
     '<div id="chat-rows">' + chatRowsHTML() + '</div></div>' +
     '<div class="card chat-thread" id="chat-thread">' + chatThreadHTML() + '</div></div>';
@@ -1522,7 +1551,11 @@ function chatsAfterRender() {
   if (!S.chat.loaded && !S.chat.loading) chatsEnter();
 }
 
-function chatsPaintList() { var el = $('#chat-rows'); if (el) el.innerHTML = chatRowsHTML(); }
+function chatsPaintList() {
+  var el = $('#chat-rows'), ph = $('#chat-phones');
+  if (el) el.innerHTML = chatRowsHTML();
+  if (ph) { ph.innerHTML = chatPhoneChipsHTML(); ph.classList.toggle('hide', !ph.innerHTML); }
+}
 function chatsPaintThread() {
   var el = $('#chat-thread'), root = $('#chats');
   if (root) root.classList.toggle('thread-open', S.chat.openId != null);
@@ -1547,11 +1580,11 @@ function chatsPaintMessages() {
 }
 async function chatsLoadList() {
   var C = S.chat, my = ++C.seq;
-  var qs = '?filter=' + encodeURIComponent(C.filter) + (C.q.trim() ? '&q=' + encodeURIComponent(C.q.trim()) : '');
+  var qs = chatQuery();
   try {
     var d = await api('GET', '/api/chats' + qs);
     if (my !== C.seq) return;
-    C.list = d.chats || []; C.unreadTotal = d.unreadTotal || 0; C.error = ''; C.phones = d.phones || [];
+    C.list = d.chats || []; C.unreadTotal = d.unreadTotal || 0; C.error = ''; C.phones = d.phones || []; C.more = !!d.more;
   } catch (e) {
     if (e.status === 401 || my !== C.seq) return;
     C.error = e.message;
@@ -1843,6 +1876,23 @@ function serverStatusHTML(sv) {
   if (sv.version) det.push('версия ' + sv.version);
   return line + (det.length ? ' <small>' + esc(det.join(' · ')) + '</small>' : '');
 }
+// «Сверить телефоны»: what each phone really brought into the CRM, for one screenshot.
+function phonesReportHTML(r) {
+  if (!r) return '';
+  var P = r.phones.filter(function (p) { return p.linked; });
+  var when = function (t) { return t ? fmtDate(t) : '—'; };
+  var rows = [
+    ['Чатов в CRM', function (p) { return p.chats; }], ['из них с сообщениями', function (p) { return p.chatsWithMessages; }],
+    ['Писали и на другой телефон (в списке стоят там)', function (p) { return p.chatsShownUnderOther; }], ['Сообщений', function (p) { return p.messages; }],
+    ['Пришло от клиентов за 24 часа', function (p) { return p.in24h; }], ['Отправлено за 24 часа', function (p) { return p.out24h; }],
+    ['Самое старое сообщение', function (p) { return when(p.firstTs); }], ['Последнее сообщение', function (p) { return when(p.lastTs); }],
+    ['Полную историю запрашивали', function (p) { return p.fullAsked ? 'да' : 'нет'; }], ['Состояние', function (p) { return SRV_STATE_TEXT[p.state] || p.state || '—'; }],
+    ['Версия программы', function (p) { return p.version || '—'; }]
+  ];
+  return '<table class="diag"><thead><tr><th></th>' + P.map(function (p) { return '<th>Телефон ' + esc(p.slot) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    rows.map(function (x) { return '<tr><td>' + x[0] + '</td>' + P.map(function (p) { return '<td><b>' + esc(x[1](p)) + '</b></td>'; }).join('') + '</tr>'; }).join('') +
+    '<tr><td>Клиентов в базе</td><td colspan="' + P.length + '"><b>' + esc(r.base) + '</b></td></tr></tbody></table>';
+}
 // Numbers for one screenshot instead of logs: what the CRM holds and what the connector last complained about.
 function diagHTML(sv, d) {
   if (!d) return '';
@@ -1854,6 +1904,7 @@ function diagHTML(sv, d) {
   rows.splice.apply(rows, [1, 0].concat((d.phones || []).map(function (p) { return ['из них Телефон ' + p.slot + ' (+' + p.phone + ')', p.chats]; })));
   var h = '<div class="ws-opt"><div class="ws-opt-h">Диагностика</div><table class="diag"><tbody>' +
     rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1] == null ? '—' : r[1]) + '</b></td></tr>'; }).join('') + '</tbody></table>' +
+    '<div><button type="button" class="btn sm" data-act="ws-compare">Сверить телефоны</button></div>' + phonesReportHTML(S.data.phonesReport) +
     '<div class="muted fs14">Последняя ошибка программы при обмене с CRM: ' +
     (sv && sv.lastError ? '<b class="neg">' + esc(sv.lastError) + '</b>' + (sv.lastErrorAt ? ' <small>(' + esc(fmtDate(sv.lastErrorAt)) + ')</small>' : '') : '<b class="pos">нет</b>') + '</div></div>';
   return h;
@@ -2251,7 +2302,9 @@ var ACTIONS = {
   'copy-text': function (t) { copyText(t.dataset.text, 'Скопировано'); },
   'chat-open': function (t) { chatOpen(parseInt(t.dataset.id, 10)); },
   'chat-back': function () { chatBack(); },
-  'chat-filter': function (t) { S.chat.filter = t.dataset.f; S.chat.loaded = false; doRender(true); chatsLoadList(); },
+  'chat-phone': function (t) { S.chat.phone = Number(t.dataset.f); S.chat.older = []; S.chat.loaded = false; doRender(true); chatsLoadList(); },
+  'chat-more': function (t) { chatMore(t); },
+  'chat-filter': function (t) { S.chat.filter = t.dataset.f; S.chat.older = []; S.chat.loaded = false; doRender(true); chatsLoadList(); },
   'chat-send': function () { chatSend(); },
   'rec-start': function () { recStart(); },
   'rec-stop': function () { recStop(); },
@@ -2298,6 +2351,11 @@ var ACTIONS = {
       toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
+  },
+  'ws-compare': async function (t) {
+    t.disabled = true;
+    try { S.data.phonesReport = (await api('GET', '/api/wa-server/phones')).report; paintServer(); } catch (e) { toast(e.message, 'err'); }
+    t.disabled = false;
   },
   'ws-reload-full': async function (t) {
     var slot = Number(t.dataset.slot) || 2;
@@ -2412,7 +2470,7 @@ document.addEventListener('input', function (e) {
   var t = e.target;
   if (t.id === 'orders-search') { S.q = t.value; doRender(true); }
   else if (t.id === 'chat-search') {
-    S.chat.q = t.value; clearTimeout(chatSearchTimer);
+    S.chat.q = t.value; S.chat.older = []; clearTimeout(chatSearchTimer);
     chatSearchTimer = setTimeout(chatsLoadList, 250);
   }
   else if (t.id === 'chat-reply') S.chat.draft = t.value;

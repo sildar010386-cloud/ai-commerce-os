@@ -272,3 +272,31 @@ test('full history: only for phone 2, the mark reaches the connector and is ackn
   assert.deepEqual([(await go({ slot: 2, full: true })).full, (await go({ slot: 2 })).full], [true, false]);
   await conn(token2, 'POST', '/api/connector/state', { state: 'open', phone: P3, instance: 'ffff2222' });
 });
+
+test('the list shows one phone at a time and opens older pages; «Сверить телефоны» has counts only', { skip }, async () => {
+  const get = async (qs) => (await admin('GET', '/api/chats' + qs)).json();
+  const phones = (await get('')).phones;
+  const n2 = phones.find((x) => x.slot === 2), n1 = phones.find((x) => x.slot === 1);
+  assert.ok(n1 && n2, JSON.stringify(phones));
+  const ts = (i) => new Date(Date.UTC(2025, 0, 1) + i * 1000).toISOString();
+  const add = (i, nid) => db.prepare("INSERT INTO contacts (channel, ext_id, phone, name, number_id, first_message_at, last_message_at, created_at, updated_at) VALUES ('whatsapp', ?1, ?1, ?2, ?3, ?4, ?4, ?4, ?4)").bind('7702' + String(i).padStart(7, '0'), 'П' + i, nid, ts(i >> 1));
+  await db.batch(Array.from({ length: 700 }, (_, i) => add(i, i % 7 ? n1.numberId : n2.numberId)));
+  const two = await get('?phone=2');
+  assert.ok(two.chats.length >= 100 && two.chats.every((c) => c.numberId === n2.numberId) && two.more === false);
+  assert.ok((await get('?phone=1')).chats.every((c) => c.numberId === n1.numberId));
+  const first = await get('?filter=all');
+  assert.deepEqual([first.chats.length, first.more], [500, true]);
+  const last = first.chats[499];
+  const next = await get(`?filter=all&before=${encodeURIComponent(last.lastAt)}&beforeId=${last.id}`);
+  const ids = new Set(first.chats.concat(next.chats).map((c) => c.id));
+  const total = (await db.prepare('SELECT COUNT(*) AS n FROM contacts').first()).n;
+  assert.deepEqual([ids.size, first.chats.length + next.chats.length, next.more], [total, total, false], 'no gaps, no repeats');
+  const plan = await db.prepare('EXPLAIN QUERY PLAN SELECT * FROM contacts c WHERE c.number_id = 1 ORDER BY c.last_message_at DESC, c.id DESC LIMIT 500').all();
+  assert.match(JSON.stringify(plan.results), /idx_contacts_number/);
+
+  assert.equal((await mf.dispatchFetch(ORIGIN + '/api/wa-server/phones')).status, 401);
+  const d = (await (await admin('GET', '/api/wa-server/phones')).json()).report;
+  assert.equal(d.chats, total);
+  assert.equal(d.phones[1].chats, two.chats.length);
+  assert.ok(!/\d{10,}/.test(JSON.stringify(d).replace(/[a-f0-9]{12}/g, '')), JSON.stringify(d));
+});

@@ -2370,6 +2370,7 @@ async function mediaProxy(req, env, idStr) {
   return new Response(buf, { status: 200, headers });
 }
 
+const CHAT_PAGE = 500;
 async function listChats(env, url) {
   if (url.searchParams.get('count')) {
     const r = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts').first();
@@ -2377,15 +2378,25 @@ async function listChats(env, url) {
   }
   const filter = url.searchParams.get('filter') || '';
   const q = (url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 100);
-  const where = [];
+  const where = [], args = [];
+  // Phone 1 or 2 (the slot of its connector): the number a chat answers through.
+  const slot = url.searchParams.get('phone');
+  if (slot === '1' || slot === '2') {
+    const num = (await linkedPhones(env)).find((x) => x.slot === Number(slot));
+    where.push('c.number_id = ?'); args.push(num ? num.numberId : -1);
+  }
+  // The next page: chats older than the last one shown.
+  const before = url.searchParams.get('before'), beforeId = parseInt(url.searchParams.get('beforeId'), 10) || 0;
+  if (before !== null) { where.push('(c.last_message_at < ? OR (c.last_message_at = ? AND c.id < ?))'); args.push(before, before, beforeId); }
   if (filter === 'unread') where.push('c.unread > 0');
   else if (filter === 'target') where.push("c.traffic = 'target'");
   else if (filter === 'organic') where.push("c.traffic = 'organic'");
   else if (filter === 'old') where.push("c.traffic = 'old'");
   const { results } = await env.DB.prepare(
-    CHAT_SELECT + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 'ORDER BY c.last_message_at DESC, c.id DESC LIMIT ' + (q ? 3000 : 500)
-  ).all();
+    CHAT_SELECT + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 'ORDER BY c.last_message_at DESC, c.id DESC LIMIT ' + (q ? 3000 : CHAT_PAGE)
+  ).bind(...args).all();
   let rows = results || [];
+  const more = !q && rows.length === CHAT_PAGE;
   if (q) {
     // SQLite LIKE is not case-insensitive for Cyrillic, so the search runs here.
     const qd = q.replace(/\D/g, '');
@@ -2395,7 +2406,7 @@ async function listChats(env, url) {
     }).slice(0, 300);
   }
   const tot = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts').first();
-  return json({ chats: rows.map(chatOut), unreadTotal: tot ? tot.n : 0, phones: await linkedPhones(env) });
+  return json({ chats: rows.map(chatOut), more, unreadTotal: tot ? tot.n : 0, phones: await linkedPhones(env) });
 }
 
 async function openChat(env, idStr) {
@@ -2505,6 +2516,28 @@ async function diagnostics(env) {
     "FROM connector k WHERE k.phone != '' ORDER BY k.id"
   ).all();
   return Object.assign({}, r, { phones: results || [] });
+}
+
+// «Сверить телефоны» in the diagnostics block (admin only, on demand: it reads every message): counts, no names or texts.
+async function phonesReport(env) {
+  const day = new Date(Date.now() - 86400000).toISOString();
+  const { results } = await env.DB.prepare(
+    'SELECT k.id AS slot, k.state, k.version, k.last_seen_at, k.pending_command, k.command_id, k.last_error, k.last_error_at, n.id AS nid, ' +
+    '(SELECT COUNT(*) FROM contacts WHERE number_id = n.id) AS chats, ' +
+    "(SELECT COUNT(*) FROM contacts WHERE number_id = n.id AND id_kind = 'lid') AS hidden, " +
+    '(SELECT COUNT(*) FROM messages WHERE number_id = n.id) AS messages, ' +
+    '(SELECT COUNT(DISTINCT contact_id) FROM messages WHERE number_id = n.id) AS chatsWithMessages, ' +
+    '(SELECT COUNT(DISTINCT m.contact_id) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.number_id = n.id AND c.number_id != n.id) AS chatsShownUnderOther, ' +
+    "(SELECT COUNT(*) FROM messages WHERE number_id = n.id AND direction = 'in' AND ts > ?1) AS in24h, " +
+    "(SELECT COUNT(*) FROM messages WHERE number_id = n.id AND direction = 'out' AND ts > ?1) AS out24h, " +
+    '(SELECT MIN(ts) FROM messages WHERE number_id = n.id) AS firstTs, (SELECT MAX(ts) FROM messages WHERE number_id = n.id) AS lastTs ' +
+    'FROM connector k LEFT JOIN wa_numbers n ON n.phone = k.phone ORDER BY k.id'
+  ).bind(day).all();
+  const all = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM contacts) AS chats, (SELECT COUNT(*) FROM contacts WHERE number_id IS NULL) AS noPhone, (SELECT COUNT(*) FROM messages) AS messages, (SELECT COUNT(*) FROM base_clients) AS base").first();
+  return Object.assign({}, all, { phones: (results || []).map((r) => {
+    const { nid, command_id: cmd, last_error: err, ...rest } = r;
+    return Object.assign(rest, { linked: !!nid, fullAsked: /full$/.test(cmd || ''), error: String(err || '').replace(/\d{5,}/g, '#').slice(0, 200) });
+  }) });
 }
 
 /* ----- numbers and targets ----- */
@@ -3118,6 +3151,7 @@ async function waServerApi(req, env, url, user) {
     const servers = (rows.results || []).map(serverOut);
     return json({ server: servers[0], servers, diag });
   }
+  if (p === '/api/wa-server/phones' && m === 'GET') return json({ report: await phonesReport(env) });
   if (m !== 'POST') fail(404, 'Не найдено');
   if (p === '/api/wa-server/key') {
     const row = await slotRow(env, await readJson(req));
