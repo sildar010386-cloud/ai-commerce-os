@@ -22,9 +22,11 @@ class Tone(unittest.TestCase):
         self.assertIsNone(self.ask({"reply": "SKIP"})); self.assertEqual(len(self.calls), 1)
         self.assertIsNone(self.ask(None)); self.assertEqual(len(self.calls), 1)
 
-    def test_own_examples_pass_and_limits_hold(self):
-        for s in ("Главное потом духовку не включить 😄", "Вот это дисциплина. Мои звонят уже из лифта", "Берегите его, таких мало"):
+    def test_lively_answers_pass_copies_do_not(self):
+        self.assertEqual(len(a.EXAMPLE_ANSWERS), 5)
+        for s in ("Не дам, привык к нему", "У вас халат на пенсии уже", "Именно его снимают первым, да"):
             self.assertEqual(self.ask({"reply": s}), s)
+        self.assertEqual(self.ask({"reply": "Берегите его, таких мало."}, {"reply": "Мои звонят от подъезда"}), "Мои звонят от подъезда")   # copied from the prompt
         for branch in ("ai", "story"):
             self.assertLess(len(a.build_system("ru", branch, "спасибо")), 4000)
 

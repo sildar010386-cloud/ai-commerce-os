@@ -96,6 +96,7 @@ SYSTEM = """Ты — Ильдар Супатаев, 40 лет, Алматы, а�
 На критику отвечай спокойно и с юмором, без оправданий.
 Вопрос о цене, где купить, как заказать, а также грубость, спам, политика, непонятный текст — ответь одним словом SKIP.
 Выведи только текст ответа, без кавычек."""
+EXAMPLE_ANSWERS = {re.sub(r"\W+", " ", x).strip().lower() for x in re.findall(r"Ответ: «(.+?)»\n", SYSTEM)}   # the same line for everybody looks like a bot
 MAX_PER_RUN = 10
 
 
@@ -157,7 +158,7 @@ def ask_model(post, comment, lang, branch):
     text = ((r or {}).get("reply") or "").strip().strip('"«»')
     if not text or text.upper().startswith("SKIP"):
         return None
-    bad = (ROBOT.search(text) or BAD.search(text) or len(text) > MAX_REPLY
+    bad = (re.sub(r"\W+", " ", text).strip().lower() in EXAMPLE_ANSWERS or ROBOT.search(text) or BAD.search(text) or len(text) > MAX_REPLY
            or LATIN_MIX.search(text) or FLAG.search(text) or STOCK.search(text)
            or (SHOPSPEAK.search(text) and not SHOPSPEAK.search(comment))
            or (SELL_OUT.search(text) and not SELL_ASK.search(comment)))
