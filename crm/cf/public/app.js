@@ -1887,7 +1887,7 @@ function phonesReportHTML(r) {
     ['Пришло от клиентов за 24 часа', function (p) { return p.in24h; }], ['Отправлено за 24 часа', function (p) { return p.out24h; }],
     ['Самое старое сообщение', function (p) { return when(p.firstTs); }], ['Последнее сообщение', function (p) { return when(p.lastTs); }],
     ['Полную историю запрашивали', function (p) { return p.fullAsked ? 'да' : 'нет'; }], ['Состояние', function (p) { return SRV_STATE_TEXT[p.state] || p.state || '—'; }],
-    ['Версия программы', function (p) { return p.version || '—'; }]
+    ['Версия программы', function (p) { return p.version || '—'; }], ['Ошибка при обмене с CRM', function (p) { return p.error ? p.error + (p.last_error_at ? ' (' + when(p.last_error_at) + ')' : '') : 'нет'; }]
   ];
   return '<table class="diag"><thead><tr><th></th>' + P.map(function (p) { return '<th>Телефон ' + esc(p.slot) + '</th>'; }).join('') + '</tr></thead><tbody>' +
     rows.map(function (x) { return '<tr><td>' + x[0] + '</td>' + P.map(function (p) { return '<td><b>' + esc(x[1](p)) + '</b></td>'; }).join('') + '</tr>'; }).join('') +
@@ -1905,7 +1905,7 @@ function diagHTML(sv, d) {
   var h = '<div class="ws-opt"><div class="ws-opt-h">Диагностика</div><table class="diag"><tbody>' +
     rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1] == null ? '—' : r[1]) + '</b></td></tr>'; }).join('') + '</tbody></table>' +
     '<div><button type="button" class="btn sm" data-act="ws-compare">Сверить телефоны</button></div>' + phonesReportHTML(S.data.phonesReport) +
-    '<div class="muted fs14">Последняя ошибка программы при обмене с CRM: ' +
+    '<div class="muted fs14">Последняя ошибка программы при обмене с CRM (Телефон 1): ' +
     (sv && sv.lastError ? '<b class="neg">' + esc(sv.lastError) + '</b>' + (sv.lastErrorAt ? ' <small>(' + esc(fmtDate(sv.lastErrorAt)) + ')</small>' : '') : '<b class="pos">нет</b>') + '</div></div>';
   return h;
 }
