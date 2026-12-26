@@ -221,7 +221,7 @@ export function createBridge({
   }
 
   // The few Baileys info lines that tell where a connect is: written to the log, and the last one is named when the queue hangs.
-  const STEP_LOG = /AwaitingInitialSync|Transitioned to Syncing|History sync skipped|Doing app state sync|App state sync complete|App state sync key arrived|handled \d+ offline|failed to sync state/;
+  const STEP_LOG = /AwaitingInitialSync|Transitioned to Syncing|History sync skipped|Doing app state sync|App state sync complete|App state sync key arrived|handled \d+ offline|^offline (preview|batch): |failed to sync state/;
   const STEP_KEEP = /resyncing \S+ from|restored state of|synced \S+ to/;
   function onBaileysInfo(o, m) {
     const text = typeof m === 'string' ? m : typeof o === 'string' ? o : '';
