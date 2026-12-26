@@ -18,12 +18,25 @@ def unanswered(n=30):
     out = []
     for p in call("GET", "me/threads", fields="id,text,permalink,timestamp", limit=n).get("data", []):
         conv = call("GET", f"{p['id']}/conversation", fields="id,text,username,timestamp,replied_to").get("data", [])
+        by_id = {c["id"]: c for c in conv}
         answered = {c.get("replied_to", {}).get("id") for c in conv if c.get("username") == ME}
         for c in conv:
             if c.get("username") != ME and c["id"] not in answered:
                 out.append({"id": c["id"], "user": c.get("username"), "text": c.get("text", ""), "at": c["timestamp"],
-                            "post": p["text"].splitlines()[0][:80], "permalink": p.get("permalink")})
+                            "post": p["text"].splitlines()[0][:80], "permalink": p.get("permalink"),
+                            "context": context(p["text"], c, by_id)})
     return out
+
+
+def context(post, c, by_id):
+    """What the reply model must see (owner 2026-12-26: with the first line alone it missed the joke and answered like a
+    robot): the whole post and the talk that led to this comment, oldest first. The CRM accepts at most 1000 characters."""
+    talk, cur = [], by_id.get((c.get("replied_to") or {}).get("id"))
+    while cur and len(talk) < 4:
+        talk.append(("ты: " if cur.get("username") == ME else "человек: ") + " ".join((cur.get("text") or "").split())[:120])
+        cur = by_id.get((cur.get("replied_to") or {}).get("id"))
+    tail = "\nРазговор под постом:\n" + "\n".join(reversed(talk)) if talk else ""
+    return post.strip()[:950 - len(tail)] + tail
 
 
 def reply(cid, text):
