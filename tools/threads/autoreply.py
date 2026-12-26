@@ -52,7 +52,7 @@ SUPPORT_POOL = {
 KK_LETTERS = re.compile(r"[әғқңөұүһіӘҒҚҢӨҰҮҺІ]")
 KK_WORDS = re.compile(r"\b(сәлем|рақмет|қолдаймын|жақсы|сіз|сізге|сізді|мен|емес|қалай|қанша|қай|қайда|иә|жоқ|болсын|"
                       r"бағасы|тапсырыс|керек|бар ма|өте|көп|рахмет|салем|жарайсыз|жарайсың|тілеймін)\b", re.I)
-BAD = re.compile(r"https?://|www\.|wa\.me|@|₸|тенге|тг\b|руб|\$|\d{3,}", re.I)
+BAD = re.compile(r"https?://|www\.|wa\.me|@|₸|тенге|тг\b|\bруб(\.|л|\b)|\$|\d{3,}", re.I)
 SHOPSPEAK = re.compile(r"\bмы\b|\bнаш|магазин|bikas|отпариват|благодарим|рады помочь|отличный вопрос|обратную связь", re.I)
 MAX_REPLY = 170
 TRIES = 3   # a robot-like or forbidden answer is generated again; if all fail, the next run (15 min) tries once more
@@ -85,10 +85,10 @@ SYSTEM = """Ты — Ильдар Супатаев, 40 лет, Алматы, а�
 - Канцелярит и вежливые заготовки: «благодарим», «рады помочь», «отличный вопрос», «спасибо за комментарий», «буду рад, если будете следить».
 
 Примеры тона (не копируй их):
-Комментарий: «Прячу немытую посуду в духовку» — Ответ: «Главное потом духовку не включить 😄»
-Комментарий: «Ко мне без звонка не приходят» — Ответ: «Вот это дисциплина. Мои звонят уже из лифта»
-Комментарий: «А я вообще не глажу» — Ответ: «И ведь никто ни разу не заметил, да?»
-Комментарий: «Муж сам себе гладит» — Ответ: «Берегите его, таких мало»
+Комментарий: «Пакет с пакетами есть в каждом доме» — Ответ: «У меня он уже на пенсию просится»
+Комментарий: «Дочь опять без шапки ушла» — Ответ: «Шапка у них живёт отдельной жизнью»
+Комментарий: «Я ремонт пять лет заканчиваю» — Ответ: «Главное не торопиться 😄»
+Комментарий: «Муж сам себе готовит» — Ответ: «Берегите его, таких мало»
 Комментарий: «Глупый вопрос» — Ответ: «Бывает, не каждый день умные получаются»
 
 Факты о тебе, других не выдумывай: почти 10 лет в онлайн-торговле, с 2016 года; отказался от рекламы, когда клиент подорожал с 500–800 до 6–7 тысяч тенге; расстался с примерно 10 сотрудниками; теперь ведёшь магазин товаров для дома с помощью ИИ. Можно опираться на то, что написано в посте. Про семью, долги, оборот, цены, ссылки, другие магазины не пиши. О работе и товарах говори, только если человек сам спросил.
@@ -145,27 +145,30 @@ def user_prompt(post, comment):
 
 
 def ai_reply(post, comment, lang="ru", branch="ai"):
+    refused = []
     for _ in range(TRIES):
-        text = ask_model(post, comment, lang, branch)
-        if text != "":
+        ok, text = ask_model(post, comment, lang, branch, refused)
+        if ok:
             return text   # an answer, or None: the model skipped the comment or the CRM is down
+        refused.append(text[:200])
     return None
 
 
-def ask_model(post, comment, lang, branch):
-    """One answer; None = nothing to say (SKIP, no connection), '' = the answer failed the checks."""
-    r = crm_post("/api/hooks/reply", {"system": build_system(lang, branch, comment), "post": post[:1000], "comment": comment[:1000]})
+def ask_model(post, comment, lang, branch, refused=()):
+    """(True, answer), (True, None) = nothing to say (SKIP, no connection), (False, text) = the answer failed the checks."""
+    note = "\nТак ты уже написал, и это не подошло: " + "; ".join(f"«{x}»" for x in refused) + ". Напиши совсем другими словами." if refused else ""
+    r = crm_post("/api/hooks/reply", {"system": build_system(lang, branch, comment) + note, "post": post[:1000], "comment": comment[:1000]})
     text = ((r or {}).get("reply") or "").strip().strip('"«»')
     if not text or text.upper().startswith("SKIP"):
-        return None
+        return True, None
     bad = (re.sub(r"\W+", " ", text).strip().lower() in EXAMPLE_ANSWERS or ROBOT.search(text) or BAD.search(text) or len(text) > MAX_REPLY
            or LATIN_MIX.search(text) or FLAG.search(text) or STOCK.search(text)
            or (SHOPSPEAK.search(text) and not SHOPSPEAK.search(comment))
            or (SELL_OUT.search(text) and not SELL_ASK.search(comment)))
     if bad:
         print(f"rejected: {text!r}")
-        return ""
-    return text[0].upper() + text[1:]
+        return False, text
+    return True, text[0].upper() + text[1:]
 
 
 def fixed_answer(branch, lang, wa):

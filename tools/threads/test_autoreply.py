@@ -17,6 +17,10 @@ class Tone(unittest.TestCase):
         self.assertEqual(self.ask(bad, {"reply": "мои звонят уже из лифта"}), "Мои звонят уже из лифта")
         self.assertIsNone(self.ask(bad, bad, bad))
         self.assertEqual(len(self.calls), 3)
+        self.assertNotIn("не подошло", self.calls[0]["system"]); self.assertIn("не подошло", self.calls[1]["system"])
+        self.assertLess(len(self.calls[2]["system"]), 4000)
+        for s in ("отдам за 5 руб.", "рублей сто", "стоит 5 тенге"):
+            self.assertIsNone(self.ask(*[{"reply": s}] * 3))
 
     def test_skip_and_no_connection_do_not_repeat(self):
         self.assertIsNone(self.ask({"reply": "SKIP"})); self.assertEqual(len(self.calls), 1)
@@ -24,7 +28,7 @@ class Tone(unittest.TestCase):
 
     def test_lively_answers_pass_copies_do_not(self):
         self.assertEqual(len(a.EXAMPLE_ANSWERS), 5)
-        for s in ("Не дам, привык к нему", "У вас халат на пенсии уже", "Именно его снимают первым, да"):
+        for s in ("Не дам, привык к нему", "Зато рубашка ароматная", "У вас халат на пенсии уже", "Именно его снимают первым, да"):
             self.assertEqual(self.ask({"reply": s}), s)
         self.assertEqual(self.ask({"reply": "Берегите его, таких мало."}, {"reply": "Мои звонят от подъезда"}), "Мои звонят от подъезда")   # copied from the prompt
         for branch in ("ai", "story"):
