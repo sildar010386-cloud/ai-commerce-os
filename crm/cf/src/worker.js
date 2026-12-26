@@ -42,6 +42,29 @@ class HttpError extends Error {
 }
 const fail = (status, message, extra) => { throw new HttpError(status, message, extra); };
 
+/* ---------- database failures ---------- */
+// A short safe reason for the screen (owner 2026-12-26: «Внутренняя ошибка» at sign-in gave no clue). Never the raw text.
+function dbReason(e) {
+  const s = String((e && e.message) || e || '').toLowerCase();
+  if (/maximum db size|sqlite_full|disk is full|storage limit/.test(s)) return 'Д1: база заполнена';
+  if (/daily|free tier|row (read|write)|rows (read|written)/.test(s)) return 'Д2: дневной лимит базы';
+  if (/overloaded|queued|timed? ?out|timeout|reset|connection lost|network|internal error|storage caused|try again/.test(s)) return 'Д3: база временно не отвечает';
+  if (/constraint/.test(s)) return 'Д4: запись отклонена правилами базы';
+  if (/no such (table|column)/.test(s)) return 'Д5: не хватает таблицы или поля';
+  if (/d1_|sqlite/.test(s)) return 'Д6: другая ошибка базы';
+  return 'П1: ошибка программы';
+}
+// Repeats a call that is safe to repeat when the database fails for a moment.
+async function withRetry(fn) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) {
+      if (i >= 2 || e instanceof HttpError || !dbReason(e).startsWith('Д3')) throw e;
+      await new Promise((ok) => setTimeout(ok, 200 * (i + 1)));
+    }
+  }
+}
+
 /* ---------- small helpers ---------- */
 const enc = new TextEncoder();
 const nowIso = () => new Date().toISOString();
@@ -174,12 +197,13 @@ function checkCsrf(req, url) {
 async function currentUser(req, env) {
   const tok = parseCookies(req).sid;
   if (!tok || tok.length > 100) return null;
-  const row = await env.DB.prepare(
+  const hash = await sha256Hex(tok);
+  const row = await withRetry(() => env.DB.prepare(
     'SELECT u.id, u.email, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id ' +
     'WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1'
-  ).bind(await sha256Hex(tok), nowIso()).first();
+  ).bind(hash, nowIso()).first());
   if (!row) return null;
-  row.tokenHash = await sha256Hex(tok);
+  row.tokenHash = hash;
   return row;
 }
 const requireAdmin = (user) => { if (user.role !== 'admin') fail(403, 'Нет доступа'); };
@@ -706,14 +730,14 @@ async function login(env, b) {
   const password = typeof b.password === 'string' ? b.password.slice(0, 300) : '';
   if (!lg || !password) fail(400, 'Введите почту и пароль');
   const now = new Date();
-  const att = await env.DB.prepare('SELECT * FROM login_attempts WHERE email = ?').bind(lg).first();
+  const att = await withRetry(() => env.DB.prepare('SELECT * FROM login_attempts WHERE email = ?').bind(lg).first());
   let fails = att ? att.fails : 0;
   if (att && att.locked_until && att.locked_until > now.toISOString()) {
     const mins = Math.max(1, Math.ceil((Date.parse(att.locked_until) - now.getTime()) / 60000));
     fail(429, `Слишком много неудачных попыток. Вход закрыт, попробуйте через ${mins} мин.`);
   }
   if (att && (att.locked_until || Date.parse(att.last_at) < now.getTime() - LOCK_MIN * 60000)) fails = 0; // lock over / stale failures
-  const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(lg).first();
+  const user = await withRetry(() => env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(lg).first());
   let ok = false;
   if (user && user.active) ok = await verifyPassword(password, user);
   else await pbkdf2(password, new Uint8Array(16), PBKDF2_ITERS); // same cost for unknown addresses
@@ -728,14 +752,22 @@ async function login(env, b) {
   }
   const token = randomToken();
   const exp = new Date(now.getTime() + SESSION_DAYS * 86400000).toISOString();
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM login_attempts WHERE email = ?').bind(lg),
-    env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now.toISOString()),
-    env.DB.prepare('DELETE FROM login_attempts WHERE last_at < ? AND (locked_until IS NULL OR locked_until < ?)')
-      .bind(new Date(now.getTime() - 86400000).toISOString(), now.toISOString()),
-    env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-      .bind(await sha256Hex(token), user.id, now.toISOString(), exp)
-  ]);
+  const hash = await sha256Hex(token);
+  try {   // OR REPLACE: a repeat after a lost answer must not fail on the key it has just written
+    await withRetry(() => env.DB.prepare('INSERT OR REPLACE INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .bind(hash, user.id, now.toISOString(), exp).run());
+  } catch (e) {
+    console.error('login session error:', dbReason(e));
+    fail(500, `Пароль верный, но вход не записался. Код ${dbReason(e)}.`);
+  }
+  try {   // housekeeping must never block a sign-in
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM login_attempts WHERE email = ?').bind(lg),
+      env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now.toISOString()),
+      env.DB.prepare('DELETE FROM login_attempts WHERE last_at < ? AND (locked_until IS NULL OR locked_until < ?)')
+        .bind(new Date(now.getTime() - 86400000).toISOString(), now.toISOString())
+    ]);
+  } catch (e) { console.error('login cleanup failed:', dbReason(e)); }
   return json({ ok: true, user: { email: user.email, name: user.name, role: user.role } }, 200,
     { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
 }
@@ -3322,7 +3354,7 @@ export default {
       } catch (e) {
         if (e instanceof HttpError) return secure(json(Object.assign({ error: e.message }, e.extra), e.status), { api: true });
         console.error('api error:', e && e.message ? String(e.message).slice(0, 200) : 'unknown');
-        return secure(json({ error: 'Внутренняя ошибка. Попробуйте ещё раз.' }, 500), { api: true });
+        return secure(json({ error: `Внутренняя ошибка. Попробуйте ещё раз. Код ${dbReason(e)}.` }, 500), { api: true });
       }
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return secure(new Response('Method Not Allowed', { status: 405 }));
