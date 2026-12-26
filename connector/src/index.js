@@ -8,7 +8,6 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { inflate } from 'node:zlib';
 import QRCode from 'qrcode';
-import makeWASocket, { fetchLatestBaileysVersion, downloadMediaMessage, downloadHistory, processHistoryMessage, Browsers, BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
 import { useDurableAuthState } from './authstate.js';
 import { createCrm } from './crm.js';
 import { createEventQueue } from './queue.js';
@@ -18,6 +17,7 @@ import { loadConfig } from './config.js';
 import { installedVersion } from './update.js';
 import { makeBaileysLogger, short } from './safelog.js';
 import { acquireInstance, EXIT_ANOTHER_RUNNING } from './instance.js';
+import { patchBaileys } from './baileys-patch.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
@@ -47,6 +47,10 @@ fs.mkdirSync(STATE_DIR, { recursive: true });
 const instanceLock = await acquireInstance({ port: cfg.instancePort, dir: STATE_DIR, log: (m) => console.log(m) });
 if (!instanceLock.ok) process.exit(EXIT_ANOTHER_RUNNING);
 fs.mkdirSync(AUTH_DIR, { recursive: true });
+
+// Loaded only now: the two fixes must be in the file before Node reads it (see baileys-patch.js).
+patchBaileys(path.join(here, '..', 'node_modules', '@whiskeysockets', 'baileys'), appLog);
+const { default: makeWASocket, fetchLatestBaileysVersion, downloadMediaMessage, downloadHistory, processHistoryMessage, Browsers, BufferJSON, initAuthCreds, proto } = await import('@whiskeysockets/baileys');
 
 const INSTANCE_ID = crypto.randomBytes(6).toString('hex');   // new on every start; sent to the CRM in every call
 appLog.info(`connector ${VERSION} started: pid ${process.pid}, instance ${INSTANCE_ID}`);

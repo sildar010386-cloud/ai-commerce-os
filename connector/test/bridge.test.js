@@ -45,7 +45,7 @@ function setup(over = {}) {
   }, over));
   return { bridge, calls, sockets, queue, setOutbox: (o) => { outbox = o; }, wiped: () => wiped, dir };
 }
-const open = async (t) => { await t.bridge.connect(); t.sockets.at(-1).ev.emit('connection.update', { connection: 'open' }); await tick(); await tick(); };
+const open = async (t) => { await t.bridge.connect(); t.sockets.at(-1).ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true }); await tick(); await tick(); };
 
 test('qr -> state qr with PNG data URL; open -> state open with own phone and name', async () => {
   const t = setup();
@@ -55,7 +55,7 @@ test('qr -> state qr with PNG data URL; open -> state open with own phone and na
   await tick(); await tick();
   assert.equal(t.calls.state[0].state, 'qr');
   assert.equal(t.calls.state[0].qr, 'data:image/png;base64,QR(QRSTRING)');
-  s.ev.emit('connection.update', { connection: 'open' });
+  s.ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true });
   await tick(); await tick();
   const last = t.calls.state.at(-1);
   assert.deepEqual([last.state, last.phone, last.name, last.version], ['open', '77011112233', 'Bikas', '1.2.3']);
@@ -406,7 +406,7 @@ test('every connection.update leaves one compact line: state, status code and re
   const s = t.sockets[0];
   s.ev.emit('connection.update', { connection: 'connecting' });
   s.ev.emit('connection.update', { qr: 'QRSTRING' });
-  s.ev.emit('connection.update', { connection: 'open' });
+  s.ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true });
   for (let i = 0; i < 6; i++) await tick();
   closeWith(s, 408, 'Connection Lost');
   for (let i = 0; i < 6; i++) await tick();
@@ -450,7 +450,7 @@ test('full history: the command switches the socket to the full mode; it survive
   const makeSocket = async (o) => { modes.push(!!(o && o.full)); const s = fakeSock(); sockets.push(s); return s; };
   const log = logSink();
   const t = setup({ makeSocket, log });
-  await t.bridge.connect(); sockets[0].ev.emit('connection.update', { connection: 'open' }); await tick();
+  await t.bridge.connect(); sockets[0].ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true }); await tick();
   t.setOutbox({ items: [], command: 'relink', commandId: 'abc123full', full: true });
   await t.bridge.pollOnce();
   assert.deepEqual(modes, [false, true]);
@@ -458,7 +458,7 @@ test('full history: the command switches the socket to the full mode; it survive
   closeWith(sockets[1], 515, 'restart required');                      // the normal step after the QR is scanned
   for (let i = 0; i < 6; i++) await tick();
   assert.deepEqual(modes, [false, true, true]);
-  sockets[2].ev.emit('connection.update', { connection: 'open' }); await tick(); await tick();
+  sockets[2].ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true }); await tick(); await tick();
   const now = Math.floor(Date.now() / 1000), W = '@s.whatsapp.net';
   const messages = Array.from({ length: 50 }, (_, i) => ({ key: { remoteJid: '77072220001' + W, fromMe: false, id: 'F' + i }, message: { conversation: 'т' + i }, messageTimestamp: now - i }));
   sockets[2].ev.emit('messaging-history.set', { messages, contacts: [], chats: [{ id: '77072220009' + W, conversationTimestamp: now - 900 * 86400 }], syncType: 2, progress: 10 });
@@ -482,14 +482,14 @@ test('full history: the command switches the socket to the full mode; it survive
 test('full history refused by WhatsApp (428 before the first open): back to the ordinary connection with a new QR and a note for the CRM', async () => {
   const modes = [], sockets = [];
   const t = setup({ makeSocket: async (o) => { modes.push(!!(o && o.full)); const s = fakeSock(); sockets.push(s); return s; } });
-  await t.bridge.connect(); sockets[0].ev.emit('connection.update', { connection: 'open' }); await tick();
+  await t.bridge.connect(); sockets[0].ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true }); await tick();
   await t.bridge.relink('aaafull', true);
   for (let k = 0; k < 2; k++) { closeWith(sockets.at(-1), 428, 'Connection Terminated'); for (let i = 0; i < 10; i++) await tick(); }
   assert.deepEqual(modes, [false, true, true, false]);
   assert.equal(t.wiped(), 2, 'the half-made session is wiped');
   sockets.at(-1).ev.emit('connection.update', { qr: 'Q' }); for (let i = 0; i < 4; i++) await tick();
   assert.match(t.calls.state.find((x) => x.qr).lastError, /не принял режим полной истории/);
-  sockets.at(-1).ev.emit('connection.update', { connection: 'open' }); for (let i = 0; i < 4; i++) await tick();
+  sockets.at(-1).ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true }); for (let i = 0; i < 4; i++) await tick();
   assert.equal(t.calls.state.at(-1).lastError, '');
 });
 
@@ -728,7 +728,7 @@ test('offline messages (upsert type append, newer than the last moment we were o
   const T0 = Date.UTC(2026, 10, 5, 17, 0, 0);               // laptop switched off at 22:00 Almaty
   let clock = T0 + 12 * 3600e3;                             // switched on at 10:00 next morning
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'online.json'), JSON.stringify({ at: T0 }));
+  fs.writeFileSync(path.join(dir, 'online.json'), JSON.stringify({ at: T0, v: 2 }));
   const t = setup({ stateDir: dir, now: () => clock });
   await open(t);
   const k = (o) => Object.assign({ remoteJid: '77019998877@s.whatsapp.net', fromMe: false }, o);
@@ -745,6 +745,33 @@ test('offline messages (upsert type append, newer than the last moment we were o
   assert.equal(by.OLD1.kind, 'history');                    // older than the offline period: history as before
   // while open, the heartbeat moment moves forward; it is written to online.json
   assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'online.json'), 'utf8')).at >= clock);
+  t.bridge.stop();
+});
+
+test('the online moment waits for the end of the offline backlog, and a stuck backlog is reported to the CRM', async () => {
+  const T0 = Date.UTC(2026, 11, 25, 7, 0, 0);
+  let clock = T0 + 30 * 3600e3;
+  const dir = tmp(), f = path.join(dir, 'online.json');
+  fs.writeFileSync(f, JSON.stringify({ at: T0 + 29 * 3600e3 }));   // the old format: it moved on while the backlog was stuck
+  const t = setup({ stateDir: dir, now: () => clock });
+  await t.bridge.connect();
+  const ev = t.sockets[0].ev;
+  ev.emit('connection.update', { connection: 'open' });
+  await tick(); await tick();
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).at, T0 + 29 * 3600e3);   // not moved
+  ev.emit('messages.upsert', { type: 'append', messages: [
+    { key: { remoteJid: '77015550009@s.whatsapp.net', fromMe: false, id: 'STUCK1' }, message: { conversation: 'вы работаете?' }, messageTimestamp: Math.floor((T0 + 3600e3) / 1000) }
+  ] });
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(t.calls.events.find((e) => e.msg.id === 'STUCK1').kind, 'message');   // new, not history
+  for (let i = 0; i < 45; i++) { clock += 15000; t.bridge.watchdogTick(); }           // 11 minutes
+  await tick(); await tick();
+  assert.match(t.calls.state.at(-1).lastError, /ещё не отдал сообщения/);
+  ev.emit('connection.update', { receivedPendingNotifications: true });
+  await tick();
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { at: clock, v: 2 });
+  await t.bridge.heartbeat();
+  assert.equal(t.calls.state.at(-1).lastError, '');
   t.bridge.stop();
 });
 
@@ -867,11 +894,11 @@ function bufferingSock() {
 
 test('a planned stop in the first seconds after a connect still delivers the buffered (offline) messages to the CRM', async () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'online.json'), JSON.stringify({ at: Date.now() - 8 * 3600e3 }));
+  fs.writeFileSync(path.join(dir, 'online.json'), JSON.stringify({ at: Date.now() - 8 * 3600e3, v: 2 }));
   const sockets = [];
   const t = setup({ stateDir: dir, makeSocket: async () => { const s = bufferingSock(); sockets.push(s); return s; } });
   await t.bridge.connect();
-  sockets[0].ev.emit('connection.update', { connection: 'open' });
+  sockets[0].ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true });
   for (let i = 0; i < 4; i++) await tick();
   sockets[0].ev.buffer();                                  // Baileys: AwaitingInitialSync
   const nowS = Math.floor(Date.now() / 1000);
@@ -940,7 +967,7 @@ test('retries: a message we sent is kept and handed to Baileys (getMessage) when
   };
   const lines = [];
   const t = setup({ stateDir: dir, makeSocket: mk, encodeMessage, decodeMessage, log: { info: (m) => lines.push(m), warn() {}, error() {} } });
-  await t.bridge.connect(); made[0].ev.emit('connection.update', { connection: 'open' }); await tick(); await tick();
+  await t.bridge.connect(); made[0].ev.emit('connection.update', { connection: 'open', receivedPendingNotifications: true }); await tick(); await tick();
   t.setOutbox({ items: [{ id: 1, to: '77019998877', type: 'text', text: 'Здравствуйте, доставка 1-2 дня' }, { id: 2, to: '77019998877', type: 'image', mediaRef: 'img1' }], command: null });
   await t.bridge.pollOnce();
   const m1 = t.bridge.getSentMessage({ remoteJid: '77019998877@s.whatsapp.net', id: 'OUT1', fromMe: true });

@@ -112,16 +112,27 @@ export function createBridge({
   // last moment we were online is handled as live (source detection, unread). The moment is kept in online.json.
   const onlineFile = stateDir ? path.join(stateDir, 'online.json') : '';
   let lastOnline = 0, liveSince = 0;
-  try { if (onlineFile && fs.existsSync(onlineFile)) lastOnline = Number(JSON.parse(fs.readFileSync(onlineFile, 'utf8')).at) || 0; } catch (e) { lastOnline = 0; }
+  // Online = connected AND WhatsApp has handed over everything it kept for us (receivedPendingNotifications). Field report
+  // 2026-12-26: the moment moved on every minute while that backlog was stuck, so its messages would have come in as old history.
+  // A file without v: 2 was written that way and may be too late: once, a week is taken off (stored ids are never doubled).
+  let offlineDone = false, openAt = 0, backlogNotice = '';
+  try {
+    const o = onlineFile && fs.existsSync(onlineFile) ? JSON.parse(fs.readFileSync(onlineFile, 'utf8')) : {};
+    lastOnline = Number(o.at) || 0;
+    if (lastOnline && o.v !== 2) lastOnline -= 7 * 86400e3;
+  } catch (e) { lastOnline = 0; }
   const markOnline = () => {
+    if (!offlineDone) return;
     lastOnline = now();
-    try { if (onlineFile) fs.writeFileSync(onlineFile, JSON.stringify({ at: lastOnline })); } catch (e) { /* ignore */ }
+    try { if (onlineFile) fs.writeFileSync(onlineFile, JSON.stringify({ at: lastOnline, v: 2 })); } catch (e) { /* ignore */ }
   };
   const forgetOnline = () => {
     lastOnline = 0; liveSince = 0;
     try { if (onlineFile && fs.existsSync(onlineFile)) fs.unlinkSync(onlineFile); } catch (e) { /* ignore */ }
   };
   const OFFLINE_MARGIN_MS = 15 * 60000;
+  const BACKLOG_MS = 10 * 60000;
+  const BACKLOG_NOTICE = 'WhatsApp ещё не отдал сообщения, накопившиеся без связи: новые могут не приходить. Перезапустите программу; если не помогло, пришлите connector.log.';
   const isLiveUpsert = (type, m) => {
     if (type === 'notify') return true;
     if (type !== 'append' || !liveSince) return false;
@@ -146,7 +157,7 @@ export function createBridge({
   const trim = (map) => { while (map.size > 500) map.delete(map.keys().next().value); };
   const postState = async (extra) => {
     try {
-      const le = queue && typeof queue.lastError === 'function' ? { lastError: queue.lastError() || fullNotice } : {};
+      const le = queue && typeof queue.lastError === 'function' ? { lastError: queue.lastError() || fullNotice || backlogNotice } : {};
       await crm.state(Object.assign({ state, version }, ownPhone && state === 'open' ? { phone: ownPhone, name: ownName } : {}, le, extra));
     }
     catch (e) { log.warn && log.warn('state post failed: ' + e.message); }
@@ -168,6 +179,7 @@ export function createBridge({
     if (my !== gen) { try { s.end && s.end(undefined); } catch (e) { /* ignore */ } return; }
     sock = s;
     lastActivity = now(); stateSince = now(); lastStep = ''; heldSince = 0;
+    offlineDone = false; openAt = 0;
     timeProcessing(s);
     const guard = (fn) => (arg) => {
       if (my !== gen) return;
@@ -249,6 +261,12 @@ export function createBridge({
       if (!heldSince) heldSince = t;
       else if (t - heldSince >= eventHoldMs) { info(`baileys held events back for ${Math.round((t - heldSince) / 1000)} s: released`); heldSince = 0; drain(sock); }
     } else heldSince = 0;
+    // Connected, but the messages kept while we were offline are not all here: said in the CRM instead of a silent «подключён».
+    if (state === 'open' && !offlineDone && !backlogNotice && openAt && t - openAt > BACKLOG_MS) {
+      backlogNotice = BACKLOG_NOTICE;
+      log.warn && log.warn(`WhatsApp has not handed over the messages of the offline period for ${Math.round((t - openAt) / 60000)} min`);
+      postState();
+    }
     if (state === 'open' && wsHooked && t - lastActivity > watchdogMs) return forceReconnect('no frames for ' + Math.round((t - lastActivity) / 1000) + ' s');
     if ((state === 'connecting' || state === 'closed') && t - stateSince > stuckMs) return forceReconnect('stuck in ' + state);
   }
@@ -273,7 +291,12 @@ export function createBridge({
       if (png) await postState({ qr: png });
     }
     if (u.connection === 'connecting' && state !== 'qr') state = 'connecting';
+    if (u.receivedPendingNotifications === true) {
+      offlineDone = true; backlogNotice = '';
+      if (state === 'open') markOnline();
+    }
     if (u.connection === 'open') {
+      openAt = now();
       readOwn();
       info(`conn: open as +${ownPhone || '?'}${fullSync ? ' (full history)' : ''}`);
       fullNotice = '';
