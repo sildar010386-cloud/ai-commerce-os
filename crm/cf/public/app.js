@@ -1578,13 +1578,22 @@ function chatsPaintMessages() {
   if (prepended) box.scrollTop = box.scrollHeight - fromBottom;
   else if (stick) box.scrollTop = box.scrollHeight;
 }
-async function chatsLoadList() {
+// The newest chats of a background refresh put in front of the list already on the page. A chat of the old list that is newer
+// than the last fresh one but is not among them has been merged or does not fit the filter any more.
+function mergeChats(list, top) {
+  var ids = {}, last = top[top.length - 1];
+  top.forEach(function (c) { ids[c.id] = 1; });
+  return top.concat(list.filter(function (c) { return !ids[c.id] && last && ((c.lastAt || '') < (last.lastAt || '') || ((c.lastAt || '') === (last.lastAt || '') && c.id < last.id)); }));
+}
+async function chatsLoadList(light) {
   var C = S.chat, my = ++C.seq;
   var qs = chatQuery();
+  light = light === true && C.loaded && !C.error;
   try {
-    var d = await api('GET', '/api/chats' + qs);
+    var d = await api('GET', '/api/chats' + qs + (light ? '&light=1' : ''));
     if (my !== C.seq) return;
-    C.list = d.chats || []; C.unreadTotal = d.unreadTotal || 0; C.error = ''; C.phones = d.phones || []; C.more = !!d.more;
+    var part = light && d.more;   // fewer chats than asked = that is the whole list
+    C.list = part ? mergeChats(C.list, d.chats) : d.chats || []; C.unreadTotal = d.unreadTotal || 0; C.error = ''; C.phones = d.phones || []; if (!part) C.more = !!d.more;
   } catch (e) {
     if (e.status === 401 || my !== C.seq) return;
     C.error = e.message;
@@ -1856,7 +1865,11 @@ var Bx = window.ClientsUI({
 });
 function chatsPoll() {
   if (!S.auth || S.tab !== 'chats' || document.visibilityState !== 'visible' || !S.chat) return;
-  chatsLoadList();
+  // The database allows a limited number of reads a day: usually only the newest chats, the whole list every 5 minutes; a search and the source filters are repeated once a minute.
+  var n = S.chat.polls = (S.chat.polls || 0) + 1;
+  var f = S.chat.filter;
+  if (!S.chat.q.trim() && (f === 'all' || f === 'unread')) chatsLoadList(f === 'all' && n % 30 !== 0);
+  else if (n % 6 === 0) chatsLoadList();
   if (S.chat.openId != null) chatsRefreshThread();
 }
 
@@ -2162,7 +2175,7 @@ async function poll() {
   if (!S.auth || document.visibilityState !== 'visible' || S.card) return;
   await Promise.all(pollKeys().map(load));
   if (S.admin && (S.tab === 'profit' || S.tab === 'summary')) loadAdP();
-  if (S.tab === 'summary') loadInq();
+  if (S.tab === 'summary' && Date.now() - (S.inqAt || 0) > 300000) { S.inqAt = Date.now(); loadInq(); }   // reads every chat of the period
   if (S.admin && S.tab === 'ads') loadAdSpend();
   if (S.tab !== 'chats') chatsCount();
   Bx.poll();

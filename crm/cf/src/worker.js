@@ -47,7 +47,7 @@ const fail = (status, message, extra) => { throw new HttpError(status, message, 
 function dbReason(e) {
   const s = String((e && e.message) || e || '').toLowerCase();
   if (/maximum db size|sqlite_full|disk is full|storage limit/.test(s)) return 'Д1: база заполнена';
-  if (/daily|free tier|row (read|write)|rows (read|written)/.test(s)) return 'Д2: дневной лимит базы';
+  if (/daily|free tier|row (read|write)|rows (read|written)/.test(s)) return 'Д2: исчерпан дневной лимит базы, он обновится в 05:00 по Алматы';
   if (/overloaded|queued|timed? ?out|timeout|reset|connection lost|network|internal error|storage caused|try again/.test(s)) return 'Д3: база временно не отвечает';
   if (/constraint/.test(s)) return 'Д4: запись отклонена правилами базы';
   if (/no such (table|column)/.test(s)) return 'Д5: не хватает таблицы или поля';
@@ -1210,8 +1210,8 @@ async function adsApi(req, env, url, user) {
     const { from, to } = dayRange(url, 14);
     const { results } = await env.DB.prepare(
       "SELECT target_code AS code, product_name AS productName, COUNT(*) AS n FROM contacts WHERE traffic = 'target' AND first_message_at != '' " +
-      "AND date(first_message_at, '+5 hours') >= ? AND date(first_message_at, '+5 hours') <= ? GROUP BY target_code, product_name"
-    ).bind(from, to).all();
+      "AND first_message_at >= ? AND first_message_at < ? AND date(first_message_at, '+5 hours') >= ? AND date(first_message_at, '+5 hours') <= ? GROUP BY target_code, product_name"
+    ).bind(addDays(from, -1), addDays(to, 2), from, to).all();
     return json({ from, to, leads: results || [] });
   }
   fail(404, 'Не найдено');
@@ -2402,10 +2402,12 @@ async function mediaProxy(req, env, idStr) {
   return new Response(buf, { status: 200, headers });
 }
 
-const CHAT_PAGE = 500;
+const CHAT_PAGE = 500, CHAT_LIGHT = 40;
 async function listChats(env, url) {
+  // light=1: the background refresh of an open list. Only the newest chats: the page keeps the rest (free plan: 5M rows read a day).
+  const size = url.searchParams.get('light') === '1' ? CHAT_LIGHT : CHAT_PAGE;
   if (url.searchParams.get('count')) {
-    const r = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts').first();
+    const r = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts WHERE unread > 0').first();
     return json({ unreadTotal: r ? r.n : 0 });
   }
   const filter = url.searchParams.get('filter') || '';
@@ -2425,10 +2427,12 @@ async function listChats(env, url) {
   else if (filter === 'organic') where.push("c.traffic = 'organic'");
   else if (filter === 'old') where.push("c.traffic = 'old'");
   const { results } = await env.DB.prepare(
-    CHAT_SELECT + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 'ORDER BY c.last_message_at DESC, c.id DESC LIMIT ' + (q ? 3000 : CHAT_PAGE)
+    CHAT_SELECT + (where.length ? 'WHERE ' + where.join(' AND ') + ' ' : '') + 
+    // the unary + makes the unread filter use its own small index instead of walking every chat by date
+    `ORDER BY ${filter === 'unread' ? '+' : ''}c.last_message_at DESC, c.id DESC LIMIT ` + (q ? 3000 : size)
   ).bind(...args).all();
   let rows = results || [];
-  const more = !q && rows.length === CHAT_PAGE;
+  const more = !q && rows.length === size;
   if (q) {
     // SQLite LIKE is not case-insensitive for Cyrillic, so the search runs here.
     const qd = q.replace(/\D/g, '');
@@ -2437,7 +2441,7 @@ async function listChats(env, url) {
       return hay.includes(q) || (qd.length >= 3 && String(r.phone).includes(qd));
     }).slice(0, 300);
   }
-  const tot = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts').first();
+  const tot = await env.DB.prepare('SELECT COALESCE(SUM(unread), 0) AS n FROM contacts WHERE unread > 0').first();
   return json({ chats: rows.map(chatOut), more, unreadTotal: tot ? tot.n : 0, phones: await linkedPhones(env) });
 }
 
@@ -2531,8 +2535,18 @@ async function olderMessages(env, idStr) {
   return json({ ok: true, pending: true });
 }
 
-// Numbers for the diagnostics block in Settings (one request, a few cheap COUNTs).
+// Numbers for the diagnostics block in Settings. Counting reads every chat and message several times and the open page asks
+// every 3-30 s, so the numbers are kept for 10 minutes (2026-12-26: this alone used up the daily read limit of the database).
+const DIAG_KEEP_MS = 10 * 60 * 1000;
 async function diagnostics(env) {
+  const kept = await env.DB.prepare("SELECT value FROM settings WHERE key = 'diag_cache'").first();
+  try { const c = JSON.parse(kept.value); if (Math.abs(Date.now() - c.at) < DIAG_KEEP_MS) return c.diag; } catch (e) { /* none yet */ }
+  const diag = await countDiagnostics(env);
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('diag_cache', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify({ at: Date.now(), diag })).run();
+  return diag;
+}
+async function countDiagnostics(env) {
   const r = await env.DB.prepare(
     "SELECT (SELECT COUNT(*) FROM contacts WHERE channel = 'whatsapp') AS contacts, " +
     "(SELECT COUNT(*) FROM contacts WHERE channel = 'whatsapp' AND id_kind != 'lid') AS withPhone, " +
@@ -2752,8 +2766,9 @@ async function inquiries(env, url) {
     "COALESCE(SUM(CASE WHEN isnew = 1 AND traffic = 'old' THEN 1 ELSE 0 END), 0) AS old, " +
     "COALESCE(SUM(CASE WHEN isnew = 0 THEN 1 ELSE 0 END), 0) AS again " +
     "FROM (SELECT traffic, CASE WHEN by_base = 0 AND first_message_at != '' AND date(first_message_at, '+5 hours') >= ?1 THEN 1 ELSE 0 END AS isnew " +
-    "FROM contacts WHERE channel = 'whatsapp' AND last_inbound_at != '' AND date(last_inbound_at, '+5 hours') >= ?1 AND date(last_inbound_at, '+5 hours') <= ?2)"
-  ).bind(from, to).first();
+    // the coarse range (a day wider on both sides) lets the date index skip old chats (+channel: not the channel index); date() then decides exactly
+    "FROM contacts WHERE +channel = 'whatsapp' AND last_inbound_at != '' AND last_inbound_at >= ?3 AND last_inbound_at < ?4 AND date(last_inbound_at, '+5 hours') >= ?1 AND date(last_inbound_at, '+5 hours') <= ?2)"
+  ).bind(from, to, addDays(from, -1), addDays(to, 2)).first();
   const n = (k) => Number(r && r[k]) || 0;
   return json({ from, to, total: n('total'), target: n('target'), organic: n('organic'), old: n('old'), returning: n('again') });
 }
