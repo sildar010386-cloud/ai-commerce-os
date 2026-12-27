@@ -349,6 +349,9 @@ function cleanExtras(v) {
   });
 }
 
+// Change counter of a table (migration 0016). Read BEFORE the rows, so a change in between is picked up by the next poll.
+const revOf = async (env, name) => { const r = await env.DB.prepare('SELECT n FROM revs WHERE name = ?').bind(name).first(); return r ? String(r.n) : ''; };
+
 async function listOrders(env) {
   const { results } = await env.DB.prepare('SELECT * FROM orders ORDER BY num DESC LIMIT 5000').all();
   const { results: items } = await env.DB.prepare('SELECT * FROM order_items ORDER BY id').all();
@@ -1246,6 +1249,7 @@ async function api(req, env, url, ctx) {
     if (p === '/api/hooks/bot-stats') return botStatsHook(env, b);
     if (p === '/api/hooks/image') return imageHook(env, b);
     if (p === '/api/hooks/reply') return replyHook(env, b);
+    if (p === '/api/hooks/limits') return limitsHook(env, b);
     if (p === '/api/hooks/agent-config') return agent.configHook(env, b);
     if (p === '/api/hooks/agent-test') return agent.testHook(env, b);
     fail(404, 'Не найдено');
@@ -1298,7 +1302,10 @@ async function api(req, env, url, ctx) {
 
   /* orders (admin + manager) */
   if (p === '/api/orders') {
-    if (m === 'GET') return json({ orders: await listOrders(env) });
+    if (m === 'GET') {
+      const rev = await revOf(env, 'orders');
+      return json(rev && url.searchParams.get('rev') === rev ? { rev, same: true } : { rev, orders: await listOrders(env) });
+    }
     if (m === 'POST') {
       const row = await createOrder(env, user, await readJson(req));
       return json({ ok: true, id: String(row.id), num: row.num }, 201);
@@ -1321,9 +1328,11 @@ async function api(req, env, url, ctx) {
   /* products: read for everyone, write for admin */
   if (p === '/api/products') {
     if (m === 'GET') {
+      const rev = await revOf(env, 'products');
+      if (rev && url.searchParams.get('rev') === rev) return json({ rev, same: true });
       const q = user.role === 'admin' ? 'SELECT * FROM products' : 'SELECT * FROM products WHERE active = 1';
       const { results } = await env.DB.prepare(q).all();
-      return json({ products: results.map(productOut) });
+      return json({ rev, products: results.map(productOut) });
     }
     if (m === 'POST') {
       requireAdmin(user);
@@ -3338,11 +3347,61 @@ async function startReport(env, workflow) {
   if (resp.status !== 204) console.error(workflow + ' dispatch failed:', resp.status);
 }
 
+/* ---------- daily limits of the free plan ----------
+   Every database answer says how many rows it read and wrote. They are added up in memory and saved to `usage` about once a minute
+   (saving after every request would itself eat the write limit). An instance that Cloudflare stops early loses up to a minute, so the
+   numbers are slightly low; the warning at 70 % (tools/crm/limits.py, into the owner's bot) leaves room for that. */
+const PLAN = { reads: 5000000, writes: 100000, requests: 100000 }, WARN_PCT = 70, USAGE_SAVE_MS = 60000;
+const utcDay = () => new Date().toISOString().slice(0, 10);
+let used = null;
+function count(reads, writes, requests) {
+  const day = utcDay();
+  if (!used || used.day !== day) used = { day, reads: 0, writes: 0, requests: 0, at: Date.now(), old: used };
+  used.reads += reads; used.writes += writes; used.requests += requests;
+}
+function metered(env) {
+  const add = (r) => { if (r && r.meta) count(r.meta.rows_read || 0, r.meta.rows_written || 0, 0); return r; };
+  const wrap = (s) => ({
+    inner: s, bind: (...a) => wrap(s.bind(...a)), run: async () => add(await s.run()), all: async () => add(await s.all()),
+    first: async () => { const r = add(await s.all()); return (r.results && r.results[0]) || null; }
+  });
+  const DB = { prepare: (sql) => wrap(env.DB.prepare(sql)), batch: async (list) => (await env.DB.batch(list.map((x) => x.inner))).map(add) };
+  return Object.assign({}, env, { DB });
+}
+// Takes the numbers out of memory first, so two requests at the same time never save them twice.
+async function saveUsage(env, force) {
+  if (!used || !(force || used.old || Date.now() - used.at >= USAGE_SAVE_MS || used.reads >= 50000)) return;
+  const list = [used.old, used].filter((u) => u && (u.reads || u.writes || u.requests));
+  used = null;
+  try {
+    for (const u of list) {
+      await env.DB.prepare('INSERT INTO usage (day, reads, writes, requests) VALUES (?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET ' +
+        'reads = reads + excluded.reads, writes = writes + excluded.writes, requests = requests + excluded.requests').bind(u.day, u.reads, u.writes, u.requests).run();
+    }
+  } catch (e) { console.error('usage not saved'); }
+}
+// {} -> today's use and the limits over 70 % the owner has not been told about; {sent: [...]} -> marks them as told.
+async function limitsHook(env, b) {
+  await saveUsage(env, true);
+  const row = await env.DB.prepare('SELECT * FROM usage WHERE day = ?').bind(utcDay()).first();
+  const pct = {};
+  for (const k of Object.keys(PLAN)) pct[k] = Math.round((row ? row[k] : 0) / PLAN[k] * 100);
+  const told = new Set((row ? row.alerted : '').split(',').filter(Boolean));
+  if (Array.isArray(b.sent)) {
+    for (const k of b.sent) if (k in PLAN) told.add(k);
+    await env.DB.prepare('UPDATE usage SET alerted = ? WHERE day = ?').bind([...told].join(','), utcDay()).run();
+  }
+  return json({ day: utcDay(), pct, alert: Object.keys(PLAN).filter((k) => pct[k] >= WARN_PCT && !told.has(k)) });
+}
+
 clients.setup(HELPERS);
 agent.setup(HELPERS);
 
 export default {
-  async scheduled(event, env, ctx) {
+  async scheduled(event, rawEnv, ctx) {
+    const env = metered(rawEnv);
+    count(0, 0, 1);
+    ctx.waitUntil(saveUsage(rawEnv));
     ctx.waitUntil(ensureAccrued(env));
     // agent jobs nobody picked up (the connector was not polling)
     ctx.waitUntil((async () => { for (let i = 0; i < 3 && await agent.runDue(env); i++); })().catch(() => console.error('agent cron failed')));
@@ -3361,8 +3420,11 @@ export default {
     }
   },
 
-  async fetch(req, env, ctx) {
+  async fetch(req, rawEnv, ctx) {
     const url = new URL(req.url);
+    const env = metered(rawEnv);
+    count(0, 0, 1);
+    ctx.waitUntil(saveUsage(rawEnv));
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       try {
         return secure(await api(req, env, url, ctx), { api: true });

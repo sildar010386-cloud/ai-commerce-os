@@ -1090,3 +1090,18 @@ test('Baileys logger: info goes to the hook only (never written), a throwing hoo
   assert.deepEqual(seen, ['Doing app state sync', 'App state sync complete']);
   assert.deepEqual(out, []);
 });
+
+test('questions to the CRM: every 3 s while people write, every 8 s after two quiet minutes', async () => {
+  const clock = { v: 5_000_000 };
+  const t = wdSetup(clock);
+  assert.equal(t.bridge.pollDelay(), 3000);
+  clock.v += 2 * 60000;
+  assert.equal(t.bridge.pollDelay(), 8000);
+  await open(t);
+  t.setOutbox({ items: [] });
+  await t.bridge.pollOnce();
+  assert.equal(t.bridge.pollDelay(), 8000);
+  t.setOutbox({ items: [{ id: 91, to: '77019998877', type: 'text', text: 'Здравствуйте' }] });
+  await t.bridge.pollOnce();
+  assert.equal(t.bridge.pollDelay(), 3000);
+});

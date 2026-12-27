@@ -368,7 +368,7 @@ export function createBridge({
   /* ---------- inbound ---------- */
   async function emit(events) {
     const list = events.filter((e) => e && e.numberPhone);
-    if (list.length) await queue.push(list);
+    if (list.length) { busyAt = now(); await queue.push(list); }
   }
 
   async function withMedia(mapped, m) {
@@ -702,6 +702,12 @@ export function createBridge({
     try { await crm.ack(ack); } catch (e) { log.warn && log.warn('ack failed: ' + e.message); }
   }
 
+  // Questions to the CRM «anything to send?»: every 3 s while people are writing, every 8 s after 2 quiet minutes. The free plan of the
+  // CRM allows 100 000 requests a day; two phones at 3 s used 57 600 of them around the clock.
+  const POLL_FAST_MS = 3000, POLL_IDLE_MS = 8000, POLL_BUSY_MS = 2 * 60000;
+  let busyAt = now();
+  const pollDelay = () => (now() - busyAt < POLL_BUSY_MS ? POLL_FAST_MS : POLL_IDLE_MS);
+
   let polling = false;
   async function pollOnce() {
     if (polling || stopped) return;
@@ -725,6 +731,7 @@ export function createBridge({
       }
       if (!ready) return;
       for (const item of (res && res.items) || []) {
+        busyAt = now();
         if (state !== 'open') break;
         await sendItem(item);
       }
@@ -736,7 +743,7 @@ export function createBridge({
     stopped = false;
     connect();
     postState();                       // tells the CRM at once which process is alive (its instance id)
-    const loop = async () => { await pollOnce().catch(() => {}); if (!stopped) pollTimer = setTimeout(loop, 3000); };
+    const loop = async () => { await pollOnce().catch(() => {}); if (!stopped) pollTimer = setTimeout(loop, pollDelay()); };
     pollTimer = setTimeout(loop, 3000);
     beatTimer = setInterval(() => { if (state === 'open') markOnline(); postState(); queue.flush(); }, 60000);
     lastTick = now(); lastActivity = now();
@@ -798,5 +805,5 @@ export function createBridge({
     if (ask) Promise.resolve().then(() => sock.requestPlaceholderResend(Object.assign({}, key))).catch(() => {});
   }
 
-  return { start, stop, onDecryptError, onBaileysInfo, getSentMessage, connect, pollOnce, relink, heartbeat: postState, watchdogTick, forceReconnect, getState: () => ({ state, ownPhone, ownName }), _lids: lids, _sentIds: sentIds, chatIdOf };
+  return { pollDelay, start, stop, onDecryptError, onBaileysInfo, getSentMessage, connect, pollOnce, relink, heartbeat: postState, watchdogTick, forceReconnect, getState: () => ({ state, ownPhone, ownName }), _lids: lids, _sentIds: sentIds, chatIdOf };
 }

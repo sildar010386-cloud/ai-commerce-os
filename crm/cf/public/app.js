@@ -25,7 +25,7 @@ var TZ = 'Asia/Almaty';
 var MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 var WDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 var CONTENT_STATUS = { 'ждёт': 's-pay', 'вышел': 's-paid', 'в боте': 's-accepted', 'ошибка': 's-cancel', 'не одобрено': 's-done' };
-var POLL_MS = 30000;
+var POLL_MS = 60000;
 // Defaults of the track message; the owner edits both in Настройки (the server sends the saved values).
 var DEFAULT_TRACK_URL = 'https://post.kz/services/postal/{трек}';
 var DEFAULT_TRACK_MSG = 'Здравствуйте, {имя}! Ваш заказ отправлен Казпочтой. Трек-номер: {трек}. Где сейчас посылка — по ссылке: {ссылка} Спасибо за покупку!';
@@ -2095,8 +2095,8 @@ function targetsHTML() {
 
 /* ---------- data loading ---------- */
 var LOADERS = {
-  orders: ['GET', '/api/orders', function (d) { S.data.orders = d.orders || []; }],
-  products: ['GET', '/api/products', function (d) { S.data.products = d.products || []; }],
+  orders: ['GET', '/api/orders', function (d) { S.data.orders = d.orders || []; }, true],
+  products: ['GET', '/api/products', function (d) { S.data.products = d.products || []; }, true],
   content: ['GET', '/api/content', function (d) { S.data.content = d.content || []; }],
   settings: ['GET', '/api/settings', function (d) { S.data.settings = d.settings || null; }],
   finance: ['GET', '/api/finance', function (d) { S.data.finance = d.finance || {}; }],
@@ -2107,11 +2107,16 @@ var LOADERS = {
   campaigns: ['GET', '/api/ads/campaigns', function (d) { S.data.campaigns = d.campaigns || []; }],
   fx: ['GET', '/api/fx', function (d) { S.data.fx = d; }]
 };
-async function load(key) {
-  var l = LOADERS[key];
+// ifNew (only the periodic refresh): the server answers «same» instead of reading every order again; once in 10 minutes everything is read anyway.
+var revs = {}, FULL_MS = 600000;
+async function load(key, ifNew) {
+  var l = LOADERS[key], r = revs[key];
+  var ask = ifNew === true && l[3] && r && !S.errors[key] && Date.now() - r.at < FULL_MS;
   try {
-    var d = await api(l[0], l[1]);
+    var d = await api(l[0], l[1] + (ask ? '?rev=' + encodeURIComponent(r.rev) : ''));
+    if (ask && d.same) return;
     l[2](d);
+    if (l[3]) revs[key] = d.rev ? { rev: d.rev, at: Date.now() } : null;
     delete S.errors[key];
   } catch (e) {
     if (e.status === 401) return;
@@ -2121,7 +2126,7 @@ async function load(key) {
   scheduleRender();
 }
 function allKeys() { return S.admin ? ['orders', 'products', 'content', 'settings', 'finance', 'users', 'numbers', 'targets', 'server', 'campaigns'] : ['orders', 'products', 'content', 'settings']; }
-async function loadAll() { await Promise.all(allKeys().map(load)); loadAdP(); loadInq(); }
+async function loadAll() { await Promise.all(allKeys().map(function (k) { return load(k); })); loadAdP(); loadInq(); }
 /* «Обращения» of the selected period: WhatsApp clients who wrote (new: target / organic; returning). */
 async function loadInq() {
   var per = S.period, r = periodRange(periodDays(per));
@@ -2173,8 +2178,8 @@ function pollKeys() {
 }
 async function poll() {
   if (!S.auth || document.visibilityState !== 'visible' || S.card) return;
-  await Promise.all(pollKeys().map(load));
-  if (S.admin && (S.tab === 'profit' || S.tab === 'summary')) loadAdP();
+  await Promise.all(pollKeys().map(function (k) { return load(k, true); }));
+  if (S.admin && (S.tab === 'profit' || S.tab === 'summary') && Date.now() - (S.adPAt || 0) > 300000) { S.adPAt = Date.now(); loadAdP(); }
   if (S.tab === 'summary' && Date.now() - (S.inqAt || 0) > 300000) { S.inqAt = Date.now(); loadInq(); }   // reads every chat of the period
   if (S.admin && S.tab === 'ads') loadAdSpend();
   if (S.tab !== 'chats') chatsCount();
