@@ -154,9 +154,9 @@ root.HomesUI = function (x) {
   async function save(msg, method, path, body, next) {
     if (B.busy) return; B.busy = true; busyBtn();
     try { await api(method, '/api/homes' + path, body); }
-    catch (e) { B.busy = false; busyBtn(); if (e.status !== 401) toast(e.message, 'err'); if (e.status === 409) load(true); return; }
+    catch (e) { B.busy = false; busyBtn(); if (e.status !== 401) toast(e.message, 'err'); if (e.status === 409) load(true); return false; }
     B.busy = false; B.panel = next || null; B.form = {};
-    await load(); toast(msg, 'ok');
+    await load(); toast(msg, 'ok'); return true;
   }
   function busyBtn() { document.querySelectorAll('#card-root .btn').forEach(function (b) { b.disabled = B.busy; }); }
   function person(id) { return B.d.people.filter(function (p) { return p.id === Number(id); })[0]; }
@@ -196,7 +196,7 @@ root.HomesUI = function (x) {
     if (B.view !== 'log') h += '<div class="fld"><label class="sr" for="hm-q">Поиск</label><input id="hm-q" type="search" placeholder="Имя, телефон или квартира" autocomplete="off" value="' + esc(B.q) + '"></div>';
     h += '<div id="hm-body" class="col12">' + body() + '</div>';
     return h + '<div class="card col12"><div class="fw6">Управление</div><div class="row-flex"><button type="button" class="btn pri" data-act="hm-new">Заселить</button><button type="button" class="btn" data-act="hm-flats">Добавить квартиры</button>' +
-      '<button type="button" class="btn" data-act="hm-list">Вставить список</button><button type="button" class="btn" data-act="hm-xlsx">Скачать Excel</button></div></div>';
+      '<button type="button" class="btn" data-act="hm-list">Вставить список</button><button type="button" class="btn" data-act="hm-xlsx">Скачать Excel</button></div>' + (S.admin ? '<small>1 и 3 числа после 10:00 бот пришлёт владельцу, кто не оплатил и сколько. Жильцам ничего не отправляется.</small>' : '') + '</div>';
   }
   function body() {
     var d = B.d, q = B.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
@@ -260,6 +260,21 @@ root.HomesUI = function (x) {
     }).join('') : '<div class="muted fs14">Оплат пока нет</div>');
     return h + '<div class="grp">Что менялось</div><div class="hist">' + (log.length ? log.map(function (l) { return '<div>' + when(l.at) + ' · ' + esc(l.actor) + ': ' + esc(l.detail) + '</div>'; }).join('') : 'Записей нет') + '</div>';
   }
+  // «Плата для всей квартиры». With `rent` (someone has just moved in) only those who pay another sum are ticked; the sum for a part of the first month is kept.
+  function lastRent(p) { return p.rents[p.rents.length - 1].amount; }
+  function openRent(f, rent, from, who) {
+    var F = { rent: rent || '', from: from || openMonth(B.d.today) };
+    living(f.id).forEach(function (p) { F['p' + p.id] = rent ? lastRent(p) !== rent : !partFirst(p) || firstMonth(p) < F.from; });
+    open({ k: 'rent', flat: f.id, who: who || '' }, F);
+  }
+  function partFirst(p) { return p.rents.length > 1 && p.movedIn.slice(0, 7) === p.rents[0].month && p.rents[1].month === addMonth(p.rents[0].month, 1) ? p.rents[0].amount : 0; }
+  function rentForm(P) {
+    var f = flat(P.flat), l = living(f.id);
+    return '<div class="muted">' + esc(fname(f)) + '</div>' + (P.who ? '<div class="notice">' + esc(P.who) + ' платит ' + fmt(Number(B.form.rent)) + '. Поставить такую же плату остальным?</div>' : '') +
+      sum('rent', 'Новая плата с каждого, ₸ *') + sel('from', 'С какого месяца', months(addMonth(B.d.today.slice(0, 7), -4), 14)) +
+      '<div class="grp">Кому</div>' + l.map(function (p) { return chk('p' + p.id, esc(p.name) + ': сейчас ' + fmt(lastRent(p)) + (partFirst(p) ? ', первый месяц ' + fmt(partFirst(p)) : '')); }).join('') +
+      '<small>Прошлые месяцы не изменятся. Если кто-то уже заплатил больше, разница перейдёт на следующий месяц.</small>' + foot('hm-rent-save', 'Поставить плату');
+  }
   function reminder(p, debt) { return 'Здравствуйте, ' + p.name.split(' ')[0] + '! Напоминаю об оплате за проживание: ' + fmt(debt) + ' (' + monthName(B.month).toLowerCase() + '). Если уже оплатили, пришлите, пожалуйста, чек. Спасибо!'; }
   function panelHTML() {
     var P = B.panel, p = P.id ? person(P.id) : null, F = B.form, t = '', h = '';
@@ -282,7 +297,8 @@ root.HomesUI = function (x) {
       t = 'Выезд'; h = '<div>' + esc(p.name) + ', ' + esc(fname(flat(p.flatId))) + '</div>' + fld('leftOn', 'Дата выезда', 'date', ' max="' + B.d.today + '"') + sum('depositBack', 'Вернули депозита, ₸ (был ' + fmt(p.deposit) + ')') + fld('note', 'Причина или за что удержали') +
         '<small>Невозвращённая часть запишется как удержанная. Долг, если он есть, останется виден.</small>' + foot('hm-leave-save', 'Отметить выезд');
     }
-    else if (P.k === 'flat') { t = 'Квартира'; h = fld('name', 'Номер или название') + sum('beds', 'Сколько мест') + fld('note', 'Заметка') + foot('hm-flat-save', 'Сохранить') + (S.admin ? '<div><button type="button" class="btn dng" data-act="hm-flat-del">Удалить квартиру</button></div>' : ''); }
+    else if (P.k === 'flat') { t = 'Квартира'; h = fld('name', 'Номер или название') + sum('beds', 'Сколько мест') + fld('note', 'Заметка') + foot('hm-flat-save', 'Сохранить') + (living(P.flat).length ? '<div><button type="button" class="btn" data-act="hm-rent">Новая плата для всей квартиры</button></div>' : '') + (S.admin ? '<div><button type="button" class="btn dng" data-act="hm-flat-del">Удалить квартиру</button></div>' : ''); }
+    else if (P.k === 'rent') { t = 'Плата для всей квартиры'; h = rentForm(P); }
     else if (P.k === 'flats') { t = 'Добавить квартиры'; h = fld('prefix', 'Название перед номером (необязательно)', 'text', ' placeholder="например: А-"') + '<div class="pair">' + sum('from', 'С номера') + sum('to', 'По номер') + '</div>' + sum('beds', 'Мест в каждой') + '<small>Одна квартира: одинаковый номер в обоих полях. Число мест потом можно изменить у каждой.</small>' + foot('hm-flats-save', 'Добавить'); }
     else if (P.k === 'list') {
       var r = parseList(F.text); t = 'Вставить список';
@@ -330,7 +346,16 @@ root.HomesUI = function (x) {
       var o = flatOpts(), id = Number(t.dataset.id) || (o[0] && o[0][0]);
       open({ k: 'new' }, { flatId: id, rent: 60000, deposit: 30000, movedIn: B.d.today, firstMonth: openMonth(B.d.today) });
     },
-    'hm-new-save': function () { var F = B.form; save('Жилец заселён', 'POST', '/people', Object.assign({}, F, { rent: clean(F.rent), deposit: clean(F.deposit) || 0, firstSum: clean(F.firstSum) })); },
+    'hm-new-save': async function () {
+      var F = B.form, b = Object.assign({}, F, { rent: clean(F.rent), deposit: clean(F.deposit) || 0, firstSum: clean(F.firstSum) }), rent = Number(b.rent), f = flat(F.flatId);
+      if (!await save('Жилец заселён', 'POST', '/people', b) || B.panel || S.tab !== 'homes') return;
+      if (rent && living(f.id).some(function (p) { return lastRent(p) !== rent; })) openRent(f, rent, b.firstSum ? addMonth(F.firstMonth, 1) : F.firstMonth, F.name);
+    },
+    'hm-rent': function () { openRent(flat(B.panel.flat)); },
+    'hm-rent-save': function () {
+      var F = B.form, ids = living(B.panel.flat).filter(function (p) { return F['p' + p.id]; }).map(function (p) { return p.id; });
+      save('Плата изменена: ' + ids.length + ' чел.', 'POST', '/flats/' + B.panel.flat + '/rent', { rent: clean(F.rent), from: F.from, people: ids });
+    },
     'hm-edit': function () {
       var p = person(B.panel.id), r = p.rents[p.rents.length - 1].amount;
       open({ k: 'edit', id: p.id }, { flatId: p.flatId, name: p.name, phone: ruPhone(p.phone), rent: r, rent0: r, rentFrom: openMonth(B.d.today) < firstMonth(p) ? firstMonth(p) : openMonth(B.d.today), deposit: p.deposit, movedIn: p.movedIn, contract: p.contract, until: p.until, parent: p.parent, parentPhone: ruPhone(p.parentPhone), note: p.note });

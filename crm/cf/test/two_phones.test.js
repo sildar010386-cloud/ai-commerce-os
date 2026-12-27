@@ -83,7 +83,6 @@ test('migration keeps row 1 exactly, adds an empty row 2; the old key keeps work
   const g = await (await admin('GET', '/api/wa-server')).json();
   assert.equal(g.server.phone, P1);
   assert.equal(g.servers.length, 2);
-  assert.ok(g.diag);
   await assert.rejects(db.prepare('INSERT INTO connector (id) VALUES (3)').run());
 });
 

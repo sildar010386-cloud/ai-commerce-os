@@ -1917,16 +1917,16 @@ function phonesReportHTML(r) {
 }
 // Numbers for one screenshot instead of logs: what the CRM holds and what the connector last complained about.
 function diagHTML(sv, d) {
-  if (!d) return '';
-  var rows = [
+  var none = !d; d = d || {};
+  var rows = none ? [] : [
     ['Чатов всего', d.contacts], ['С номером телефона', d.withPhone], ['Номер скрыт (только lid)', d.lidOnly], ['Сообщений всего', d.messages],
     ['Сохранено связок lid → номер', d.aliases], ['Запросов старых сообщений в ожидании', d.historyPending], ['Чатов, где старое загружено до конца', d.historyDone],
     ['Запросов старых сообщений с ошибкой', d.historyFailed]
   ];
   rows.splice.apply(rows, [1, 0].concat((d.phones || []).map(function (p) { return ['из них Телефон ' + p.slot + ' (+' + p.phone + ')', p.chats]; })));
-  var h = '<div class="ws-opt"><div class="ws-opt-h">Диагностика</div><table class="diag"><tbody>' +
+  var h = '<div class="ws-opt"><div class="ws-opt-h">Диагностика</div><div class="muted fs14">' + (none ? 'Цифры ещё не посчитаны.' : 'Посчитано ' + esc(fmtDate(d.at)) + '.') + ' Сами цифры не обновляются, чтобы не тратить дневной лимит CRM.</div><table class="diag"><tbody>' +
     rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1] == null ? '—' : r[1]) + '</b></td></tr>'; }).join('') + '</tbody></table>' +
-    '<div><button type="button" class="btn sm" data-act="ws-compare">Сверить телефоны</button></div>' + phonesReportHTML(S.data.phonesReport) +
+    '<div class="row-flex"><button type="button" class="btn sm" data-act="ws-diag">Посчитать заново</button><button type="button" class="btn sm" data-act="ws-compare">Сверить телефоны</button></div>' + phonesReportHTML(S.data.phonesReport) +
     '<div class="muted fs14">Последняя ошибка программы при обмене с CRM (Телефон 1): ' +
     (sv && sv.lastError ? '<b class="neg">' + esc(sv.lastError) + '</b>' + (sv.lastErrorAt ? ' <small>(' + esc(fmtDate(sv.lastErrorAt)) + ')</small>' : '') : '<b class="pos">нет</b>') + '</div></div>';
   return h;
@@ -2381,6 +2381,11 @@ var ACTIONS = {
       toast('Команда отправлена. Через минуту здесь появится QR-код.', 'ok');
       await serverRefresh();
     } catch (e) { toast('Не получилось: ' + e.message, 'err'); }
+  },
+  'ws-diag': async function (t) {
+    t.disabled = true;
+    try { S.data.diag = (await api('GET', '/api/wa-server/diag')).diag; paintServer(); toast('Посчитано', 'ok'); } catch (e) { toast(e.message, 'err'); }
+    t.disabled = false;
   },
   'ws-compare': async function (t) {
     t.disabled = true;

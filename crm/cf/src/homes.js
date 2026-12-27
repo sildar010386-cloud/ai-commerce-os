@@ -105,6 +105,33 @@ async function dropFlat(env, user, id) {
   return done(env, [env.DB.prepare('DELETE FROM homes_flats WHERE id = ?').bind(f.id), log(env, user, null, `Квартира ${f.name} удалена`)]);
 }
 
+// One new rent for the chosen residents of a flat (a third one moved in: 65 000 -> 60 000 for everybody). Months before `from` stay as they were.
+async function flatRent(env, user, id, b) {
+  const f = await flatOf(env, id), rent = H.numIn(b.rent, 1, 5000000, 'Новая плата', true), from = month(b.from, 'С какого месяца');
+  const ids = new Set((Array.isArray(b.people) ? b.people : []).map(Number));
+  if (!ids.size) H.fail(400, 'Отметьте, кому меняете плату');
+  const [people, rents] = (await env.DB.batch([
+    env.DB.prepare("SELECT id, name FROM homes_people WHERE flat_id = ? AND left_on = '' ORDER BY id").bind(f.id),
+    env.DB.prepare("SELECT r.* FROM homes_rents r JOIN homes_people p ON p.id = r.person_id WHERE p.flat_id = ? AND p.left_on = '' ORDER BY r.month").bind(f.id)
+  ])).map((r) => r.results);
+  const chosen = people.filter((p) => ids.has(p.id));
+  if (chosen.length !== ids.size) H.fail(409, 'Список жильцов этой квартиры изменился, откройте её ещё раз');
+  const list = [];
+  for (const p of chosen) {
+    const own = rents.filter((r) => r.person_id === p.id), start = from > own[0].month ? from : own[0].month;
+    const was = own.filter((r) => r.month <= start).pop().amount;
+    if (was === rent && !own.some((r) => r.month > start)) continue;
+    list.push({ id: p.id, start, d: `${p.name}: плата с ${ruMonth(start)}: ${tg(was)} → ${tg(rent)} (вся квартира ${f.name})` });
+  }
+  if (!list.length) H.fail(400, `С ${ruMonth(from)} у отмеченных жильцов уже такая плата`);
+  const j = JSON.stringify(list), J = (n) => `json_extract(j.value, '$.${n}')`;
+  return done(env, [
+    env.DB.prepare(`DELETE FROM homes_rents WHERE EXISTS (SELECT 1 FROM json_each(?1) j WHERE ${J('id')} = homes_rents.person_id AND homes_rents.month >= ${J('start')})`).bind(j),
+    env.DB.prepare(`INSERT INTO homes_rents (person_id, month, amount) SELECT ${J('id')}, ${J('start')}, ?2 FROM json_each(?1) j`).bind(j, rent),
+    env.DB.prepare(`INSERT INTO homes_log (at, actor, person_id, detail) SELECT ?2, ?3, ${J('id')}, ${J('d')} FROM json_each(?1) j ORDER BY j.key`).bind(j, now(), user.name || user.email)
+  ]);
+}
+
 /* ---------- residents ---------- */
 // Validates a new resident; `first` = the first month to pay, `firstSum` = another sum for that month only (moved in mid-month).
 function newPerson(b) {
@@ -285,6 +312,61 @@ async function dropExample(env, user) {
   ]);
 }
 
+/* ---------- the owner's reminder in the bot ---------- */
+// What a resident owes on the page of month `m`: the same result as standing() in public/homes.js (homes.test.js compares them).
+export function owes(p, rents, pays, m) {
+  const last = p.left_on && p.left_on.slice(0, 7) < m ? p.left_on.slice(0, 7) : m;
+  let first = rents[0].month, before = 0, paid = 0;
+  for (const y of pays) { if (y.month < m && y.month <= last) before -= y.amount; else if (y.month === m && last === m) paid += y.amount; if (y.month < first) first = y.month; }
+  const rentOf = (x) => { let a = 0; for (const r of rents) if (r.month <= x) a = r.amount; return a; };
+  for (let x = first; x < m && x <= last; x = nextMonth(x)) before += rentOf(x);
+  if (last < m || first > m) return { due: 0, got: 0, left: 0, old: Math.max(0, before) };
+  const due = rentOf(m), got = paid + Math.max(0, -before);
+  return { due, got: Math.min(due, got), left: Math.max(0, due - got), old: Math.max(0, Math.max(0, before) - Math.max(0, got - due)) };
+}
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const REMIND_DAYS = ['01', '03'], REMIND_HOUR = 10, REMIND_LINES = 60;
+// {} -> {day, text}: text only on the 1st and the 3rd from 10:00 Almaty and only until {sent: day} came. Names and sums, no phones.
+// Called by tools/crm/homes.py from GitHub Actions, whose log is public: the caller never prints the text.
+export async function dueHook(env, b) {
+  const t = new Date(Date.now() + ALMATY_MS), on = t.toISOString().slice(0, 10), m = on.slice(0, 7);
+  if (!REMIND_DAYS.includes(on.slice(8)) || t.getUTCHours() < REMIND_HOUR) return H.json({ day: on, text: null });
+  if (b.sent === on) {
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('homes_told', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(on).run();
+    return H.json({ day: on, text: null });
+  }
+  const told = await env.DB.prepare("SELECT value FROM settings WHERE key = 'homes_told'").first();
+  if (told && told.value === on) return H.json({ day: on, text: null });
+  const [people, rents, pays] = (await env.DB.batch([
+    env.DB.prepare('SELECT p.id, p.name, p.left_on, f.name AS flat FROM homes_people p JOIN homes_flats f ON f.id = p.flat_id WHERE f.example = 0 ORDER BY p.id'),
+    env.DB.prepare('SELECT * FROM homes_rents ORDER BY month'),
+    env.DB.prepare("SELECT person_id, month, amount FROM homes_payments WHERE void_at = ''")
+  ])).map((r) => r.results);
+  if (!people.some((p) => !p.left_on)) return H.json({ day: on, text: null });
+  let due = 0, got = 0, sum = 0;
+  const debts = [];
+  for (const p of people) {
+    const s = owes(p, rents.filter((r) => r.person_id === p.id), pays.filter((y) => y.person_id === p.id), m);
+    due += s.due; got += s.got; sum += s.left + s.old;
+    if (s.left + s.old) debts.push({ p, s });
+  }
+  const order = (a, z) => (a.p.left_on ? 1 : 0) - (z.p.left_on ? 1 : 0) || a.p.flat.localeCompare(z.p.flat, 'ru', { numeric: true }) || a.p.id - z.p.id;
+  const lines = [], title = (n) => (/^\d+$/.test(n) ? 'Кв. ' + n : n);
+  let head = '';
+  debts.sort(order).slice(0, REMIND_LINES).forEach(({ p, s }) => {
+    const h = title(p.flat) + (p.left_on ? ' (выехали)' : '');
+    if (h !== head) { lines.push('', h); head = h; }
+    lines.push(`• ${p.name}: ` + [s.left ? tg(s.left) + (s.got ? ` (часть, ${tg(s.got)}, уже оплачена)` : '') : '', s.old ? 'старый долг ' + tg(s.old) : ''].filter(Boolean).join(' + '));
+  });
+  if (debts.length > REMIND_LINES) lines.push('', `и ещё ${debts.length - REMIND_LINES}`);
+  const first = on.slice(8) === '01';
+  const text = `🏠 Жильцы: оплата за ${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}\nПолучено ${tg(got)} из ${tg(due)}\n\n` + (debts.length
+    ? (first ? 'Сегодня последний день оплаты. Ещё не отмечены: ' : 'Срок оплаты прошёл 1 числа. Не оплатили: ') + `${debts.length} чел., ${tg(sum)}\n` + lines.join('\n') +
+      '\n\nЕсли кто-то уже заплатил, отметьте в CRM: «Жильцы» → «Оплатил». Жильцам бот ничего не пишет.'
+    : '✅ Оплатили все, долгов нет.');
+  return H.json({ day: on, text });
+}
+
 /* ---------- routes ---------- */
 export async function api(req, env, url, user) {
   const p = url.pathname, m = req.method;
@@ -295,6 +377,7 @@ export async function api(req, env, url, user) {
   let t;
   if (p === '/api/homes/flats' && m === 'POST') return addFlats(env, user, b);
   if ((t = p.match(/^\/api\/homes\/flats\/(\d+)$/))) { if (m === 'PATCH') return editFlat(env, user, t[1], b); if (m === 'DELETE') return dropFlat(env, user, t[1]); }
+  if ((t = p.match(/^\/api\/homes\/flats\/(\d+)\/rent$/)) && m === 'POST') return flatRent(env, user, t[1], b);
   if (p === '/api/homes/people' && m === 'POST') return addPerson(env, user, b);
   if (p === '/api/homes/import' && m === 'POST') return importPeople(env, user, b);
   if ((t = p.match(/^\/api\/homes\/people\/(\d+)$/))) { if (m === 'PATCH') return editPerson(env, user, t[1], b); if (m === 'DELETE') return dropPerson(env, user, t[1]); }

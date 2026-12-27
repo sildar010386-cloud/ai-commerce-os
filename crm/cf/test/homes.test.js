@@ -120,6 +120,80 @@ test('homes: a pasted list is taken whole or not at all, the example disappears 
   } finally { await h.mf.dispose(); }
 });
 
+test('homes: one rent for the whole flat', { skip }, async () => {
+  const h = await H.start();
+  try {
+    const a = h.admin, get = async () => (await a('GET', '/api/homes')).data;
+    assert.equal((await a('POST', '/api/homes/import', { month: '2027-01', rows: ['Аня', 'Боря'].map((name) => ({ flat: '1', name, rent: 65000, deposit: 30000, beds: 3 })).concat({ flat: '2', name: 'Вера', rent: 65000 }) })).status, 201);
+    let d = await get();
+    const f = d.flats.find((x) => x.name === '1').id, id = (n) => d.people.find((p) => p.name === n).id, rents = (n) => d.people.find((p) => p.name === n).rents.map((r) => [r.month, r.amount]);
+    assert.equal((await a('POST', '/api/homes/people', { flatId: f, name: 'Гена', rent: 60000, firstMonth: '2027-02', firstSum: 20000 })).status, 200);
+    d = await get();
+    const set = (b) => a('POST', `/api/homes/flats/${f}/rent`, b);
+    assert.equal((await h.manager('POST', `/api/homes/flats/${f}/rent`, { rent: 1, from: '2027-02', people: [id('Аня')] })).status, 403);
+    assert.equal((await set({ rent: 60000, from: '2027-02', people: [] })).status, 400);
+    assert.equal((await set({ rent: '', from: '2027-02', people: [id('Аня')] })).status, 400);
+    assert.equal((await set({ rent: 60000, from: 'x', people: [id('Аня')] })).status, 400);
+    assert.equal((await set({ rent: 60000, from: '2027-02', people: [id('Аня'), id('Вера')] })).status, 409);   // someone from another flat
+    assert.deepEqual([rents('Аня'), rents('Вера')], [[['2027-01', 65000]], [['2027-01', 65000]]]);
+    assert.equal((await set({ rent: '60000', from: '2027-02', people: [id('Аня'), id('Боря')] })).status, 200);
+    d = await get();
+    for (const n of ['Аня', 'Боря']) assert.deepEqual(rents(n), [['2027-01', 65000], ['2027-02', 60000]]);
+    assert.deepEqual(rents('Вера'), [['2027-01', 65000]]);
+    assert.deepEqual(rents('Гена'), [['2027-02', 20000], ['2027-03', 60000]]);
+    assert.equal(d.log.filter((l) => /плата с 02\.2027: 65 000 ₸ → 60 000 ₸ \(вся квартира 1\)/.test(l.detail)).length, 2);
+    assert.equal((await set({ rent: 60000, from: '2027-02', people: [id('Аня'), id('Боря')] })).status, 400);    // nothing to change
+    // earlier than the first month of a resident: from the first month; later prices are replaced
+    assert.equal((await set({ rent: 50000, from: '2026-11', people: [id('Аня'), id('Гена')] })).status, 200);
+    d = await get();
+    assert.deepEqual([rents('Аня'), rents('Гена'), rents('Боря')], [[['2027-01', 50000]], [['2027-02', 50000]], [['2027-01', 65000], ['2027-02', 60000]]]);
+  } finally { await h.mf.dispose(); }
+});
+
+test('homes: the reminder for the owner on the 1st and the 3rd', { skip }, async () => {
+  const h = await H.start();
+  try {
+    const a = h.admin, due = async (b) => { const r = await h.hook('/api/hooks/homes-due', b || {}); assert.equal(r.status, 200); return r.data; };
+    await h.at(Date.parse('2026-12-27T06:00:00Z'));
+    assert.equal((await a('POST', '/api/hooks/homes-due', {})).status, 401);
+    await h.at(Date.parse('2027-01-01T05:30:00Z'));
+    assert.equal((await due()).text, null);                                    // nobody lives here yet
+    const r = (flat, name, rent, paid) => ({ flat, name, phone: '87010000001', rent, paid });
+    assert.equal((await a('POST', '/api/homes/import', { month: '2026-12', rows: [r('1-комн. 10', 'Вера', 65000, 130000), r('1-комн. 2', 'Аня', 65000, 65000), r('1-комн. 2', 'Боря', 65000, 90000), r('7', 'Гена', 60000, 0)] })).status, 201);
+    await h.at(Date.parse('2027-01-01T04:59:00Z')); assert.equal((await due()).text, null);
+    await h.at(Date.parse('2027-01-01T05:00:00Z'));
+    const t = (await due());
+    assert.equal(t.day, '2027-01-01');
+    assert.equal(t.text, '🏠 Жильцы: оплата за январь 2027\nПолучено 90 000 ₸ из 255 000 ₸\n\nСегодня последний день оплаты. Ещё не отмечены: 3 чел., 225 000 ₸\n\n1-комн. 2\n• Аня: 65 000 ₸\n• Боря: 40 000 ₸ (часть, 25 000 ₸, уже оплачена)\n\nКв. 7\n• Гена: 60 000 ₸ + старый долг 60 000 ₸' +
+      '\n\nЕсли кто-то уже заплатил, отметьте в CRM: «Жильцы» → «Оплатил». Жильцам бот ничего не пишет.');
+    assert.ok(!/7701/.test(t.text));
+    assert.ok((await due()).text);                                             // not delivered: asked again
+    await due({ sent: '2026-12-01' }); assert.ok((await due()).text);
+    await due({ sent: t.day }); assert.equal((await due()).text, null);
+    await h.at(Date.parse('2027-01-02T08:00:00Z')); assert.equal((await due()).text, null);
+    await h.at(Date.parse('2027-01-03T08:00:00Z')); assert.match((await due()).text, /Срок оплаты прошёл 1 числа\. Не оплатили: 3 чел\./);
+    const d = (await a('GET', '/api/homes')).data;
+    for (const [n, amount] of [['Аня', 65000], ['Боря', 40000], ['Гена', 120000]]) {
+      const p = d.people.find((x) => x.name === n);
+      assert.equal((await a('POST', `/api/homes/people/${p.id}/pay`, { month: '2027-01', amount, method: 'Kaspi', paidOn: '2027-01-03', seen: 0 })).status, 200);
+    }
+    assert.match((await due()).text, /Получено 255 000 ₸ из 255 000 ₸\n\n✅ Оплатили все/);
+  } finally { await h.mf.dispose(); }
+});
+
+test('homes: the reminder counts debts exactly like the page', async () => {
+  const { owes } = await import('data:text/javascript,' + encodeURIComponent(require('fs').readFileSync(require('path').join(__dirname, '../src/homes.js'), 'utf8').replace(/^import .*$/m, '')));
+  let seed = 7; const R = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 20000; i++) {
+    const m0 = M.addMonth('2026-10', R(4)), rents = [{ month: m0, amount: R(7) * 10 }];
+    if (R(2)) rents.push({ month: M.addMonth(m0, 1 + R(3)), amount: R(7) * 10 });
+    const pays = Array.from({ length: R(6) }, () => ({ personId: 1, month: M.addMonth('2026-09', R(9)), amount: 5 * (1 + R(20)), voidAt: '' }));
+    const leftOn = R(4) ? '' : M.addMonth(m0, R(4)) + '-15', m = M.addMonth('2026-11', R(5));
+    const s = M.standing({ id: 1, movedIn: '', leftOn, rents }, pays, m, '2026-12-01'), o = owes({ left_on: leftOn }, rents, pays, m);
+    assert.deepEqual(o, { due: s.due, got: s.got, left: s.left, old: s.old }, JSON.stringify({ leftOn, rents, pays, m }));
+  }
+});
+
 test('homes: debts month by month', () => {
   const p = { id: 1, flatId: 1, movedIn: '2026-12-01', leftOn: '', rents: [{ month: '2026-12', amount: 65000 }, { month: '2027-01', amount: 60000 }] };
   const y = (month, amount, voidAt = '') => ({ personId: 1, month, amount, voidAt });

@@ -53,12 +53,14 @@ test('polled requests stay cheap', { skip }, async (t) => {
     const r = await get('/api/chats?filter=unread');
     assert.deepEqual(r.d.chats.map((c) => c.id), [500, 1000, 1500, 2000, 2500, 3000]); assert.ok(r.n < 100, String(r.n));
   });
-  await t.test('Settings: counted once in 10 minutes', async () => {
-    const a = await get('/api/wa-server'), b = await get('/api/wa-server');
-    assert.equal(a.d.diag.contacts, N); assert.deepEqual(b.d.diag, a.d.diag); assert.ok(b.n < 50, String(b.n));
+  await t.test('Settings: counted only by the button', async () => {
+    const no = await get('/api/wa-server'); assert.equal(no.d.diag, null); assert.ok(no.n < 50, String(no.n));
+    const a = await get('/api/wa-server/diag'), b = await get('/api/wa-server');
+    assert.equal(a.d.diag.contacts, N); assert.ok(a.d.diag.at); assert.deepEqual(b.d.diag, a.d.diag); assert.ok(b.n < 50, String(b.n));
     await db.prepare("UPDATE settings SET value = json_set(value, '$.at', 1) WHERE key = 'diag_cache'").run();
     await db.prepare('DELETE FROM contacts WHERE id = 7').run();
-    assert.equal((await get('/api/wa-server')).d.diag.contacts, N - 1);
+    const old = await get('/api/wa-server'); assert.equal(old.d.diag.contacts, N); assert.ok(old.n < 50, String(old.n));
+    assert.equal((await get('/api/wa-server/diag')).d.diag.contacts, N - 1);
   });
   await t.test('periods: the same numbers as a full count, old chats are skipped', async () => {
     const day = (back) => new Date(Date.now() + 5 * 3600000 - back * 86400000).toISOString().slice(0, 10);

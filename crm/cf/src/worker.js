@@ -1251,6 +1251,7 @@ async function api(req, env, url, ctx) {
     if (p === '/api/hooks/image') return imageHook(env, b);
     if (p === '/api/hooks/reply') return replyHook(env, b);
     if (p === '/api/hooks/limits') return limitsHook(env, b);
+    if (p === '/api/hooks/homes-due') return homes.dueHook(env, b);
     if (p === '/api/hooks/agent-config') return agent.configHook(env, b);
     if (p === '/api/hooks/agent-test') return agent.testHook(env, b);
     fail(404, 'Не найдено');
@@ -2548,16 +2549,19 @@ async function olderMessages(env, idStr) {
   return json({ ok: true, pending: true });
 }
 
-// Numbers for the diagnostics block in Settings. Counting reads every chat and message several times and the open page asks
-// every 3-30 s, so the numbers are kept for 10 minutes (2026-12-26: this alone used up the daily read limit of the database).
-const DIAG_KEEP_MS = 10 * 60 * 1000;
-async function diagnostics(env) {
+// Numbers for the diagnostics block in Settings. Counting reads every chat and message several times (about 35 000 rows), so it is done
+// only for the button «Посчитать заново»; the page itself gets the last kept numbers (2026-12-26 and 27: counting by itself ate the daily limit).
+const DIAG_KEEP_MS = 60 * 1000;
+async function diagnostics(env, count) {
   const kept = await env.DB.prepare("SELECT value FROM settings WHERE key = 'diag_cache'").first();
-  try { const c = JSON.parse(kept.value); if (Math.abs(Date.now() - c.at) < DIAG_KEEP_MS) return c.diag; } catch (e) { /* none yet */ }
-  const diag = await countDiagnostics(env);
+  let c = null;
+  try { c = JSON.parse(kept.value); } catch (e) { /* none yet */ }
+  const last = c && c.diag ? Object.assign({ at: new Date(c.at).toISOString() }, c.diag) : null;
+  if (!count || (last && Math.abs(Date.now() - c.at) < DIAG_KEEP_MS)) return last;
+  const diag = await countDiagnostics(env), at = Date.now();
   await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('diag_cache', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-    .bind(JSON.stringify({ at: Date.now(), diag })).run();
-  return diag;
+    .bind(JSON.stringify({ at, diag })).run();
+  return Object.assign({ at: new Date(at).toISOString() }, diag);
 }
 async function countDiagnostics(env) {
   const r = await env.DB.prepare(
@@ -3211,6 +3215,7 @@ async function waServerApi(req, env, url, user) {
     const servers = (rows.results || []).map(serverOut);
     return json({ server: servers[0], servers, diag });
   }
+  if (p === '/api/wa-server/diag' && m === 'GET') return json({ diag: await diagnostics(env, true) });
   if (p === '/api/wa-server/phones' && m === 'GET') return json({ report: await phonesReport(env) });
   if (m !== 'POST') fail(404, 'Не найдено');
   if (p === '/api/wa-server/key') {

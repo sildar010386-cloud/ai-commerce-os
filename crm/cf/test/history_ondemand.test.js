@@ -287,6 +287,7 @@ test('chat events: a chat without messages appears (traffic old, name, last mess
 test('diagnostics and the connector last error are shown in Settings data', { skip }, async () => {
   await conn('POST', '/api/connector/state', { state: 'open', phone: PH, name: 'Bikas', version: '1.0.0', lastError: 'dropped [alias x6] 400 {"error":"boom"}' });
   const d = await (await admin('GET', '/api/wa-server')).json();
+  d.diag = (await (await admin('GET', '/api/wa-server/diag')).json()).diag;
   assert.equal(d.server.lastError, 'dropped [alias x6] 400 {"error":"boom"}');
   assert.ok(d.server.lastErrorAt);
   for (const k of ['contacts', 'withPhone', 'lidOnly', 'messages', 'aliases', 'historyPending', 'historyDone', 'historyFailed']) assert.equal(typeof d.diag[k], 'number', k);

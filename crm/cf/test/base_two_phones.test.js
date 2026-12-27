@@ -59,7 +59,7 @@ test('a client of phone 2 cannot be sent from phone 1; each program gets only it
 });
 
 test('diagnostics count the chats of each phone', { skip }, async () => {
-  const d = (await h.admin('GET', '/api/wa-server')).data.diag;
+  const d = (await h.admin('GET', '/api/wa-server/diag')).data.diag;
   assert.deepEqual(d.phones.map((p) => [p.slot, p.phone, p.chats]), [[1, PHONE, 2], [2, P2, 1]]);
   assert.equal(d.contacts, 3);
 });
