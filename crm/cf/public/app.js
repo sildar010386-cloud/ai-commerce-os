@@ -16,7 +16,7 @@ function ostat(o) { var k = o && o.status; if (k === 'work') return 'accepted'; 
 var PAID = { paid: 1, sent: 1, done: 1 };
 var SOURCES = ['Threads', 'Instagram', 'TikTok', 'WhatsApp', 'Другое'];
 var PERIODS = [['today', 'Сегодня', 1], ['week', 'Неделя', 7], ['month', 'Месяц', 30]];
-var ADMIN_TABS = { summary: 1, profit: 1, ads: 1, managers: 1, bot: 1, settings: 1 };
+var ADMIN_TABS = { homes: 1, summary: 1, profit: 1, ads: 1, managers: 1, bot: 1, settings: 1 };
 var CHAT_POLL_MS = 10000;
 var WA_HINT_BLOCK = 'Если номер заблокировали — отметьте «заблокирован» и выберите другой номер для ссылок. Реклама и лендинг продолжат работать.';
 var COUNT_EXAMPLES = false; // orders with example:true are left out of all statistics
@@ -32,6 +32,7 @@ var DEFAULT_TRACK_MSG = 'Здравствуйте, {имя}! Ваш заказ �
 
 /* ---------- state ---------- */
 var S = {
+  homesOnly: false, // this login sees only «Жильцы» (the server refuses everything else)
   auth: false, booted: false, user: null, canDispatch: false, publishUrl: PUBLISH_URL,
   tab: 'orders', filter: 'all', q: '', period: 'week', contentDay: null,
   drawer: false, card: null, resetFor: null,
@@ -187,7 +188,7 @@ function activeProducts() {
 function findProduct(id) { return S.data.products.filter(function (p) { return p.id === id; })[0]; }
 
 /* ---------- header / drawer ---------- */
-var TABS = [['orders', 'Заказы'], ['chats', 'Чаты'], ['base', 'Клиенты'], ['summary', 'Сводка', 1], ['content', 'Контент'], ['goods', 'Товары']];
+var TABS = [['orders', 'Заказы'], ['chats', 'Чаты'], ['base', 'Клиенты'], ['homes', 'Жильцы', 1], ['summary', 'Сводка', 1], ['content', 'Контент'], ['goods', 'Товары']];
 var DRAWER = [
   ['summary', 'Статистика и касса', 'Обращения, заказы, оплаты, касса', 1],
   ['profit', 'Прибыль и расходы', 'Закупка, доставка, расходы → чистая прибыль', 1],
@@ -195,6 +196,7 @@ var DRAWER = [
   ['orders', 'Заказы', 'Все заказы по статусам', 0],
   ['chats', 'Чаты', 'Переписка WhatsApp, таргет или органика', 0],
   ['base', 'Клиентская база', 'Список клиентов и рассылка', 0],
+  ['homes', 'Жильцы', 'Квартиры, места, оплата, депозиты', 1],
   ['goods', 'Склад', 'Остатки и цены товаров', 0],
   ['managers', 'Менеджеры и доступы', 'Кто работает, пароли, доступ', 1],
   ['bot', 'ИИ-менеджер', 'Режим, товары, проверка агента', 1],
@@ -203,20 +205,22 @@ var DRAWER = [
 ];
 var X_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 var COPY_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+// Tabs and menu items of this login: the 1 at index `k` marks what only the owner sees.
+function mayOpen(t, k) { return S.homesOnly ? t[0] === 'homes' || t[0] === 'account' : S.admin || !t[k]; }
 function renderHeader() {
   var mb = $('#menu-btn'); if (mb) mb.classList.toggle('hide', !S.auth);
-  $('#tabs').innerHTML = !S.auth ? '' : TABS.filter(function (t) { return S.admin || !t[2]; }).map(function (t) {
+  $('#tabs').innerHTML = !S.auth ? '' : TABS.filter(function (t) { return mayOpen(t, 2); }).map(function (t) {
     return '<button type="button" class="tab' + (S.tab === t[0] ? ' on' : '') + '" data-act="tab" data-tab="' + t[0] + '"' + (S.tab === t[0] ? ' aria-current="page"' : '') + '>' + t[1] +
       (t[0] === 'chats' && S.chat && S.chat.unreadTotal > 0 ? ' <span class="tbadge">' + esc(S.chat.unreadTotal > 99 ? '99+' : S.chat.unreadTotal) + '</span>' : '') + '</button>';
   }).join('');
-  $('#role').textContent = S.auth && S.user ? (S.admin ? 'Админ' : 'Менеджер') + ' · ' + S.user.email : '';
+  $('#role').textContent = S.auth && S.user ? (S.admin ? 'Админ' : S.homesOnly ? 'Жильцы' : 'Менеджер') + ' · ' + S.user.email : '';
 }
 function renderDrawer() {
   var root = $('#drawer-root');
   if (!S.drawer || !S.auth) { root.innerHTML = ''; return; }
   root.innerHTML = '<div class="scrim"><nav class="drawer" aria-label="Меню"><div class="dh"><span>Меню</span>' +
     '<button type="button" class="icon-btn" data-act="drawer-close" aria-label="Закрыть меню">' + X_SVG + '</button></div>' +
-    DRAWER.filter(function (d) { return S.admin || !d[3]; }).map(function (d) {
+    DRAWER.filter(function (d) { return mayOpen(d, 3); }).map(function (d) {
       return '<button type="button" class="ditem' + (S.tab === d[0] ? ' on' : '') + '" data-act="tab" data-tab="' + d[0] + '"><b>' + d[1] + '</b><small>' + d[2] + '</small></button>';
     }).join('') + '<button type="button" class="ditem" data-act="logout"><b>Выйти</b><small>Завершить сеанс на этом устройстве</small></button>' +
     '</nav><button type="button" class="drawer-bg" data-act="drawer-close" aria-label="Закрыть меню"></button></div>';
@@ -654,18 +658,20 @@ function renderManagers() {
           '<button type="button" class="btn sm" data-act="user-reset-no">Отмена</button></div>';
       }
     }
-    return '<tr class="' + (u.active ? '' : 'off') + '"><td><b>' + esc(u.name || '—') + '</b>' + (me ? ' <small>(вы)</small>' : '') + '</td><td>' + esc(u.email) + '</td><td>' + (isAdmin ? 'Админ' : 'Менеджер') + '</td><td>' + (u.active ? 'активен' : 'отключён') + '</td><td>' + acts + '</td></tr>';
+    return '<tr class="' + (u.active ? '' : 'off') + '"><td><b>' + esc(u.name || '—') + '</b>' + (me ? ' <small>(вы)</small>' : '') + '</td><td>' + esc(u.email) + '</td><td>' + (isAdmin ? 'Админ' : u.homesOnly ? 'Только «Жильцы»' : 'Менеджер') + '</td><td>' + (u.active ? 'активен' : 'отключён') + '</td><td>' + acts + '</td></tr>';
   }).join('');
   return errNotice('users') + '<div class="h1">Менеджеры и доступы</div>' +
     '<div class="card"><div class="two fs14"><div><b>Админ видит всё</b><div class="muted">Заказы, контент, склад, статистику и кассу, прибыль и закупку, менеджеров, бота, настройки.</div></div>' +
-    '<div><b>Менеджер видит только работу</b><div class="muted">Заказы и клиентов, контент-план, остатки, номера WhatsApp и ссылку на оплату. Закупку, прибыль, кассу и настройки не видит — это закрыто на сервере.</div></div></div></div>' +
+    '<div><b>Менеджер видит только работу</b><div class="muted">Заказы и клиентов, контент-план, остатки, номера WhatsApp и ссылку на оплату. Закупку, прибыль, кассу, жильцов и настройки не видит — это закрыто на сервере.</div></div>' +
+    '<div><b>Доступ «Только Жильцы»</b><div class="muted">Видит один раздел: квартиры, оплату, депозиты. Заказы, клиенты и деньги магазина закрыты на сервере.</div></div></div></div>' +
     '<div class="scroll users"><table class="t"><thead><tr><th>Имя</th><th>Почта</th><th>Роль</th><th>Доступ</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-    '<div class="card"><div class="fw6 mb10">Новый менеджер</div><div class="two mb12">' +
-    '<div class="fld"><label for="u-login">Почта (по ней менеджер входит)</label><input id="u-login" type="email" autocomplete="off" autocapitalize="none" spellcheck="false"></div>' +
+    '<div class="card"><div class="fw6 mb10">Новый доступ</div><div class="two mb12">' +
+    '<div class="fld"><label for="u-login">Почта (по ней человек входит)</label><input id="u-login" type="email" autocomplete="off" autocapitalize="none" spellcheck="false"></div>' +
     '<div class="fld"><label for="u-name">Имя</label><input id="u-name" type="text" autocomplete="off"></div>' +
-    '<div class="fld"><label for="u-pass">Пароль (от 10 символов)</label><input id="u-pass" type="password" autocomplete="new-password"></div></div>' +
-    '<button type="button" class="btn pri" data-act="user-add">Создать менеджера</button>' +
-    '<small class="db mt8">Передайте менеджеру почту и пароль лично. Отключённый менеджер сразу теряет доступ.</small></div>';
+    '<div class="fld"><label for="u-pass">Пароль (от 10 символов)</label><input id="u-pass" type="password" autocomplete="new-password"></div>' +
+    '<div class="fld"><label for="u-kind">Что видит</label><select id="u-kind"><option value="">Менеджер: заказы, чаты, клиенты</option><option value="homes">Только «Жильцы»</option></select></div></div>' +
+    '<button type="button" class="btn pri" data-act="user-add">Создать доступ</button>' +
+    '<small class="db mt8">Передайте почту и пароль лично. Отключённый человек сразу теряет доступ.</small></div>';
 }
 
 function renderSettings() {
@@ -695,7 +701,7 @@ function renderAccount() {
       (v ? '<button type="button" class="icon-btn" data-act="copy-setting" data-k="' + x[0] + '">' + COPY_SVG + 'Копировать</button>' : '') + '</div>';
   }).join('');
   return '<div class="h1">Моя почта и пароль</div><div class="two">' +
-    '<div class="card"><div class="fw6 mb6">Контакты для работы</div>' + contacts + '</div>' +
+    (S.homesOnly ? '' : '<div class="card"><div class="fw6 mb6">Контакты для работы</div>' + contacts + '</div>') +
     '<div class="card col12"><div class="fw6">Сменить почту для входа</div><div class="muted fs14">Сейчас: ' + esc(S.user ? S.user.email : '') + '</div>' +
     '<div class="fld"><label for="em-new">Новая почта</label><input id="em-new" type="email" autocomplete="off" autocapitalize="none"></div>' +
     '<div class="fld"><label for="em-pass">Текущий пароль</label><input id="em-pass" type="password" autocomplete="current-password"></div>' +
@@ -712,7 +718,8 @@ function renderView() {
   if (!S.booted) return loadingHTML();
   if (!S.auth) return renderLogin();
   var tab = S.tab;
-  if (!S.admin && ADMIN_TABS[tab]) tab = S.tab = 'orders';
+  if (S.homesOnly) { if (tab !== 'account') tab = S.tab = 'homes'; }
+  else if (!S.admin && ADMIN_TABS[tab]) tab = S.tab = 'orders';
   switch (tab) {
     case 'summary': return renderSummary();
     case 'profit': return renderProfit();
@@ -722,6 +729,7 @@ function renderView() {
     case 'managers': return renderManagers();
     case 'bot': return Bx.renderAgent();
     case 'base': return Bx.renderBase();
+    case 'homes': return Hx.render();
     case 'settings': return renderSettings();
     case 'chats': return renderChats();
     case 'account': return renderAccount();
@@ -732,7 +740,7 @@ function renderView() {
 /* ---------- render scheduling ---------- */
 function fieldFocused() {
   var ae = document.activeElement;
-  return !!(ae && ae.id !== 'orders-search' && ae.id !== 'chat-search' && ae.id !== 'chat-reply' && $('#view').contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+  return !!(ae && ae.id !== 'orders-search' && ae.id !== 'hm-q' && ae.id !== 'chat-search' && ae.id !== 'chat-reply' && $('#view').contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
 }
 // Dynamic widths are set through CSSOM (allowed by the CSP, unlike style attributes).
 function applyDyn() {
@@ -1603,7 +1611,7 @@ async function chatsLoadList(light) {
   renderHeader();
 }
 async function chatsCount() {
-  if (!S.auth || !S.chat) return;
+  if (!S.auth || !S.chat || S.homesOnly) return;
   try { var d = await api('GET', '/api/chats?count=1'); S.chat.unreadTotal = d.unreadTotal || 0; renderHeader(); } catch (e) { /* the badge is optional */ }
 }
 function chatsEnter() {
@@ -1863,6 +1871,7 @@ var Bx = window.ClientsUI({
   refreshChat: function () { S.chat.sig = ''; chatsRefreshThread(); chatsLoadList(); },
   makeOrder: function (data) { agentOrder(data).catch(function (e) { toast('Не получилось: ' + e.message, 'err'); }); }
 });
+var Hx = window.HomesUI({ S: S, esc: esc, fmt: fmt, api: api, toast: toast, doRender: doRender });
 function chatsPoll() {
   if (!S.auth || S.tab !== 'chats' || document.visibilityState !== 'visible' || !S.chat) return;
   // The database allows a limited number of reads a day: usually only the newest chats, the whole list every 5 minutes; a search and the source filters are repeated once a minute.
@@ -2125,10 +2134,11 @@ async function load(key, ifNew) {
   S.loaded[key] = true;
   scheduleRender();
 }
-function allKeys() { return S.admin ? ['orders', 'products', 'content', 'settings', 'finance', 'users', 'numbers', 'targets', 'server', 'campaigns'] : ['orders', 'products', 'content', 'settings']; }
-async function loadAll() { await Promise.all(allKeys().map(function (k) { return load(k); })); loadAdP(); loadInq(); }
+function allKeys() { return S.homesOnly ? [] : S.admin ? ['orders', 'products', 'content', 'settings', 'finance', 'users', 'numbers', 'targets', 'server', 'campaigns'] : ['orders', 'products', 'content', 'settings']; }
+async function loadAll() { await Promise.all(allKeys().map(function (k) { return load(k); })); if (S.homesOnly) return Hx.enter(); loadAdP(); loadInq(); }
 /* «Обращения» of the selected period: WhatsApp clients who wrote (new: target / organic; returning). */
 async function loadInq() {
+  if (S.homesOnly) return;
   var per = S.period, r = periodRange(periodDays(per));
   try {
     var d = await api('GET', '/api/inquiries?from=' + r.from + '&to=' + r.to);
@@ -2170,7 +2180,7 @@ function pollKeys() {
   var t = S.tab;
   if (t === 'content') return ['content'];
   if (t === 'managers') return ['users'];
-  if (t === 'bot' || t === 'base') return [];
+  if (t === 'bot' || t === 'base' || t === 'homes' || S.homesOnly) return [];
   if (t === 'settings') return S.admin ? ['numbers', 'targets', 'server'] : ['numbers', 'targets'];
   if (t === 'account' || t === 'chats') return [];
   if (t === 'ads' && S.admin) return ['campaigns', 'fx', 'products'];
@@ -2184,11 +2194,12 @@ async function poll() {
   if (S.admin && S.tab === 'ads') loadAdSpend();
   if (S.tab !== 'chats') chatsCount();
   Bx.poll();
+  Hx.poll();
 }
 
 /* ---------- auth ---------- */
 function applyMe(me) {
-  S.user = me.user; S.admin = me.user.role === 'admin'; S.canDispatch = !!me.canDispatch;
+  S.user = me.user; S.admin = me.user.role === 'admin'; S.homesOnly = !S.admin && !!me.user.homesOnly; S.canDispatch = !!me.canDispatch;
   S.publishUrl = me.publishUrl || PUBLISH_URL; S.auth = true; S.waConnected = !!me.waConnected; S.chat = freshChat();
 }
 function goLogin() {
@@ -2196,10 +2207,11 @@ function goLogin() {
   resetSession();
 }
 function resetSession() {
-  S.auth = false; S.user = null; S.admin = false; S.loaded = {}; S.errors = {}; S.card = null; S.drawer = false; S.kz = null;
+  S.auth = false; S.user = null; S.admin = false; S.homesOnly = false; S.loaded = {}; S.errors = {}; S.card = null; S.drawer = false; S.kz = null;
   S.data = { orders: [], products: [], finance: {}, content: [], users: [], settings: null, bot: null, numbers: [], targets: [], server: null, servers: [], campaigns: [], adP: null, adSpend: null, fx: null };
   S.chat = freshChat();
   Bx.reset();
+  Hx.reset();
   $('#card-root').innerHTML = '';
   renderAll();
 }
@@ -2211,7 +2223,7 @@ async function doLogin(form) {
     var me = await api('GET', '/api/me');
     S.loginError = '';
     applyMe(me);
-    S.tab = 'orders'; S.loaded = {};
+    S.tab = S.homesOnly ? 'homes' : 'orders'; S.loaded = {};
     renderAll();
     loadAll();
     chatsCount();
@@ -2247,7 +2259,7 @@ async function doPublish(date, time) {
 }
 
 var ACTIONS = {
-  'tab': function (t) { recCancel(true); S.tab = t.dataset.tab; S.drawer = false; S.resetFor = null; if (S.tab === 'chats' && S.chat) S.chat.loaded = false; renderDrawer(); renderHeader(); doRender(true); window.scrollTo(0, 0); poll(); Bx.enter(S.tab); },
+  'tab': function (t) { recCancel(true); S.tab = t.dataset.tab; S.drawer = false; S.resetFor = null; if (S.tab === 'chats' && S.chat) S.chat.loaded = false; renderDrawer(); renderHeader(); doRender(true); window.scrollTo(0, 0); poll(); Bx.enter(S.tab); if (S.tab === 'homes') Hx.enter(); else Hx.leave(); },
   'drawer': function () { S.drawer = !S.drawer; renderDrawer(); },
   'drawer-close': function () { S.drawer = false; renderDrawer(); },
   'logout': function () { doLogout(); },
@@ -2290,20 +2302,20 @@ var ACTIONS = {
     if (ok) { await load('products'); doRender(true); }
   },
   'user-add': async function () {
-    var data = { email: textField('u-login').toLowerCase(), name: textField('u-name'), password: rawField('u-pass') };
-    var ok = await run('Менеджер создан', function () { return api('POST', '/api/users', data); });
+    var data = { email: textField('u-login').toLowerCase(), name: textField('u-name'), password: rawField('u-pass'), homesOnly: rawField('u-kind') === 'homes' };
+    var ok = await run('Доступ создан', function () { return api('POST', '/api/users', data); });
     if (ok) { await load('users'); doRender(true); }
   },
   'user-toggle': async function (t) {
     var on = t.dataset.on === '1';
-    var ok = await run(on ? 'Доступ включён' : 'Менеджер отключён', function () { return api('PATCH', '/api/users/' + t.dataset.id, { active: on }); });
+    var ok = await run(on ? 'Доступ включён' : 'Доступ отключён', function () { return api('PATCH', '/api/users/' + t.dataset.id, { active: on }); });
     if (ok) { await load('users'); doRender(true); }
   },
   'user-reset': function (t) { S.resetFor = parseInt(t.dataset.id, 10); doRender(true); var e = document.getElementById('rp-' + t.dataset.id); if (e) e.focus(); },
   'user-reset-no': function () { S.resetFor = null; doRender(true); },
   'user-reset-save': async function (t) {
     var pw = rawField('rp-' + t.dataset.id);
-    var ok = await run('Пароль сброшен, менеджеру нужно войти заново', function () { return api('POST', '/api/users/' + t.dataset.id + '/password', { password: pw }); });
+    var ok = await run('Пароль сброшен, нужно войти заново', function () { return api('POST', '/api/users/' + t.dataset.id + '/password', { password: pw }); });
     if (ok) { S.resetFor = null; doRender(true); }
   },
   'email-save': async function () {
@@ -2471,7 +2483,7 @@ function readExtras(pid) {
 // Re-renders only the results card (inputs keep focus).
 function refreshProfitCard() { if (S.tab === 'profit') { var el = document.getElementById('profit-res'); if (el) el.innerHTML = profitResHTML(); var ee = document.getElementById('profit-eco'); if (ee) ee.innerHTML = ecoHTML(adEco(S.period)); } }
 
-Object.assign(ACTIONS, Bx.actions);
+Object.assign(ACTIONS, Bx.actions, Hx.actions);
 
 /* ---------- event wiring ---------- */
 document.addEventListener('click', function (e) {
@@ -2610,7 +2622,7 @@ async function boot() {
   try {
     var me = await api('GET', '/api/me');
     S.booted = true;
-    if (me.user) { applyMe(me); renderAll(); loadAll(); chatsCount(); } else renderAll();
+    if (me.user) { applyMe(me); if (S.homesOnly) S.tab = 'homes'; renderAll(); loadAll(); chatsCount(); } else renderAll();
   } catch (e) {
     S.booted = true; S.auth = false;
     if (e.status && e.status !== 401) S.loginError = e.message;

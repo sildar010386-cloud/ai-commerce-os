@@ -10,6 +10,7 @@ import { WINDOWS_SETUP_TEMPLATE } from './connector_windows.js';
 import { fetchNbkUsd, fetchErApiUsd } from './fx.js';
 import * as clients from './clients.js';
 import * as agent from './agent.js';
+import * as homes from './homes.js';
 
 const GITHUB_REPO = 'sildar010386-cloud/ai-commerce-os';
 const PUBLISH_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/publish.yml`;
@@ -199,7 +200,7 @@ async function currentUser(req, env) {
   if (!tok || tok.length > 100) return null;
   const hash = await sha256Hex(tok);
   const row = await withRetry(() => env.DB.prepare(
-    'SELECT u.id, u.email, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id ' +
+    'SELECT u.id, u.email, u.name, u.role, u.homes_only FROM sessions s JOIN users u ON u.id = s.user_id ' +
     'WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1'
   ).bind(hash, nowIso()).first());
   if (!row) return null;
@@ -892,9 +893,9 @@ async function publish(env, user, b) {
 }
 
 /* ---------- users ---------- */
-const userOut = (u) => ({ id: u.id, email: u.email, name: u.name, note: u.note, role: u.role, active: !!u.active, createdAt: u.created_at });
+const userOut = (u) => ({ id: u.id, email: u.email, name: u.name, note: u.note, role: u.role, homesOnly: !!u.homes_only, active: !!u.active, createdAt: u.created_at });
 
-async function createUser(env, b, role) {
+async function createUser(env, b, role, homesOnly) {
   const lg = cleanEmail(b.email);
   if (!validEmail(lg)) fail(400, 'Укажите почту в формате name@example.com');
   if (!validPassword(b.password)) fail(400, 'Пароль должен быть не короче 10 символов');
@@ -902,8 +903,8 @@ async function createUser(env, b, role) {
   if (exists) fail(409, 'Такая почта уже есть');
   const h = await hashPassword(b.password);
   await env.DB.prepare(
-    'INSERT INTO users (email, name, note, role, pass_hash, pass_salt, pass_iters, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)'
-  ).bind(lg, str(b.name, 100, 'Имя'), str(b.note, 300, 'Заметка'), role, h.pass_hash, h.pass_salt, h.pass_iters, nowIso()).run();
+    'INSERT INTO users (email, name, note, role, pass_hash, pass_salt, pass_iters, active, created_at, homes_only) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+  ).bind(lg, str(b.name, 100, 'Имя'), str(b.note, 300, 'Заметка'), role, h.pass_hash, h.pass_salt, h.pass_iters, nowIso(), homesOnly ? 1 : 0).run();
   return lg;
 }
 
@@ -1263,6 +1264,8 @@ async function api(req, env, url, ctx) {
   // The page asks /api/me on load: answer 200 {user:null} when logged out, so the browser console stays clean.
   if (!user && p === '/api/me' && m === 'GET') return json({ user: null });
   if (!user) fail(401, 'Требуется вход');
+  // A «Жильцы» login reaches its own section, its own account and nothing else.
+  if (user.homes_only && user.role !== 'admin' && !/^\/api\/(homes|me|logout)(\/|$)/.test(p)) fail(403, 'Нет доступа');
 
   if (p === '/api/logout' && m === 'POST') {
     await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(user.tokenHash).run();
@@ -1270,7 +1273,7 @@ async function api(req, env, url, ctx) {
   }
   if (p === '/api/me' && m === 'GET') {
     return json({
-      user: { email: user.email, name: user.name, role: user.role },
+      user: { email: user.email, name: user.name, role: user.role, homesOnly: !!user.homes_only },
       canDispatch: user.role === 'admin' && !!env.GH_DISPATCH_TOKEN, publishUrl: PUBLISH_URL,
       waConnected: !!env.WA_TOKEN || await connectorInstalled(env)
     });
@@ -1398,7 +1401,7 @@ async function api(req, env, url, ctx) {
   /* advertising costs and exchange rate: admin only (managers never see ad spend) */
   if (p === '/api/fx' || p.startsWith('/api/ads/')) { requireAdmin(user); return adsApi(req, env, url, user); }
 
-  const more = (await clients.api(req, env, url, user)) || (await agent.api(req, env, url, user));
+  const more = (await homes.api(req, env, url, user)) || (await clients.api(req, env, url, user)) || (await agent.api(req, env, url, user));
   if (more) return more;
 
   const inbox = await inboxApi(req, env, url, user);
@@ -1443,7 +1446,8 @@ async function api(req, env, url, ctx) {
       return json({ users: results.map(userOut) });
     }
     if (m === 'POST') {
-      const lg = await createUser(env, await readJson(req), 'manager');
+      const b = await readJson(req);
+      const lg = await createUser(env, b, 'manager', b.homesOnly === true);
       return json({ ok: true, email: lg }, 201);
     }
   }
@@ -3396,6 +3400,7 @@ async function limitsHook(env, b) {
 
 clients.setup(HELPERS);
 agent.setup(HELPERS);
+homes.setup(HELPERS);
 
 export default {
   async scheduled(event, rawEnv, ctx) {
