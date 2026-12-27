@@ -110,6 +110,13 @@ test('homes: a pasted list is taken whole or not at all, the example disappears 
     assert.ok(d.people.every((x) => x.movedIn === ''));
     const t = M.totals({ ...d, today: '2026-12-27' }, '2027-01');
     assert.deepEqual([t.due, t.got, t.left, t.old, t.debtors, t.beds, t.busy, t.deposit], [36 * 60000, 12 * 60000, 24 * 60000, 0, 24, 39, 36, 36 * 30000]);
+    // places and a note from the list; the order of the list is kept
+    const l = M.parseList('1-комн. 10; Яна; 8 701 000 00 11; 65000; 30000; 0; 3\n1-комн. 2; Ян; 8 701 000 00 12; 130000; 50000; ; 2; платит за двоих\n1-комн. 10; Аня; 8 701 000 00 13; 65000; 30000');
+    assert.equal(l.bad.length, 0);
+    assert.equal((await a('POST', '/api/homes/import', { month: '2027-01', rows: l.rows })).status, 201);
+    d = await get();
+    assert.deepEqual(['1-комн. 10', '1-комн. 2'].map((n) => d.flats.find((f) => f.name === n).beds), [3, 2]);
+    assert.deepEqual(d.people.slice(-3).map((x) => [x.name, x.note]), [['Яна', ''], ['Ян', 'платит за двоих'], ['Аня', '']]);
   } finally { await h.mf.dispose(); }
 });
 

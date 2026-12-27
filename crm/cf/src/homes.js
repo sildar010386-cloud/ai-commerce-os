@@ -50,7 +50,7 @@ async function read(env, url) {
   if (url.searchParams.get('rev') === rev) return H.json({ rev, same: true });
   const [flats, people, rents, payments, journal] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM homes_flats'),
-    env.DB.prepare('SELECT * FROM homes_people ORDER BY name'),
+    env.DB.prepare('SELECT * FROM homes_people ORDER BY id'),
     env.DB.prepare('SELECT * FROM homes_rents ORDER BY month'),
     env.DB.prepare('SELECT * FROM homes_payments ORDER BY id'),
     env.DB.prepare('SELECT * FROM homes_log ORDER BY id DESC LIMIT 300')
@@ -139,7 +139,7 @@ function insertPeople(env, user, list, flats, isExample) {
   const out = [];
   if (flats && flats.length) out.push(env.DB.prepare(`INSERT INTO homes_flats (name, beds, example, created_at) SELECT ${J('name')}, ${J('beds')}, ?2, ?3 FROM json_each(?1) j`).bind(JSON.stringify(flats), isExample ? 1 : 0, at));
   out.push(env.DB.prepare('INSERT INTO homes_people (flat_id, name, phone, parent, parent_phone, deposit, contract, until, moved_in, note, created_at) ' +
-    `SELECT f.id, ${['name', 'phone', 'parent', 'parentPhone', 'deposit', 'contract', 'until', 'movedIn', 'note', 'k'].map(J).join(', ')} FROM json_each(?1) j JOIN homes_flats f ON f.name = ${J('flat')}`).bind(JSON.stringify(people)));
+    `SELECT f.id, ${['name', 'phone', 'parent', 'parentPhone', 'deposit', 'contract', 'until', 'movedIn', 'note', 'k'].map(J).join(', ')} FROM json_each(?1) j JOIN homes_flats f ON f.name = ${J('flat')} ORDER BY j.key`).bind(JSON.stringify(people)));
   out.push(env.DB.prepare(`INSERT INTO homes_rents (person_id, month, amount) SELECT p.id, ${J('m')}, ${J('sum')} ${from}`).bind(JSON.stringify(rents)));
   if (pays.length) out.push(env.DB.prepare(`INSERT INTO homes_payments (person_id, month, amount, method, paid_on, actor, at) SELECT p.id, ${J('m')}, ${J('sum')}, 'Другое', ?2, ?3, ?4 ${from}`).bind(JSON.stringify(pays), on, actor, at));
   out.push(env.DB.prepare(`INSERT INTO homes_log (at, actor, person_id, detail) SELECT ?2, ?3, p.id, ${J('d')} ${from} ORDER BY j.key`).bind(JSON.stringify(logs), at, actor));
@@ -150,7 +150,7 @@ async function addPerson(env, user, b) {
   needRoom(f);
   return done(env, insertPeople(env, user, [{ flat: f.name, p }]));
 }
-// A pasted list: {rows: [{flat, name, phone, rent, deposit, paid}], month}. All rows or none. Unknown flats are created with as many places as people.
+// A pasted list: {rows: [{flat, name, phone, rent, deposit, paid}], month}. All rows or none. Unknown flats are created with the given places, never fewer than people.
 async function importPeople(env, user, b, example) {
   const rows = Array.isArray(b.rows) ? b.rows : [];
   if (!rows.length || rows.length > 200) H.fail(400, 'В списке должно быть от 1 до 200 жильцов');
@@ -164,14 +164,14 @@ async function importPeople(env, user, b, example) {
       const p = newPerson({ ...r, firstMonth: m }), k = flat.toLowerCase();
       if (!r.movedIn) p.movedIn = '';   // unknown for people who already live there
       const c = coming.get(k) || { name: flats.has(k) ? flats.get(k).name : flat, n: 0 };
-      c.n++; coming.set(k, c);
+      c.n++; c.beds = Math.max(c.beds || 0, H.numIn(r.beds || 0, 0, 30, 'Мест', true)); coming.set(k, c);
       list.push({ flat: c.name, p, paid: { month: m, amount: money(r.paid || 0, 'Оплачено') } });
     } catch (e) { if (e && e.message) e.message = `Строка ${i + 1}: ${e.message}`; throw e; }
   });
   const fresh = [];
   for (const [k, c] of coming) {
     const f = flats.get(k);
-    if (!f) fresh.push({ name: c.name, beds: Math.min(30, c.n + (example ? 1 : 0)) });
+    if (!f) fresh.push({ name: c.name, beds: Math.max(Math.min(30, c.n + (example ? 1 : 0)), c.beds) });
     else if (f.busy + c.n > f.beds) H.fail(409, `Квартира «${f.name}»: мест ${f.beds}, занято ${f.busy}, а в списке ещё ${c.n}`);
   }
   await done(env, insertPeople(env, user, list, fresh, example));

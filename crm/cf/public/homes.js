@@ -45,7 +45,7 @@ function totals(d, m) {
   });
   return t;
 }
-// A pasted list: «квартира; имя; телефон; плата; депозит; оплачено». Tabs (Excel, Google Sheets), «;» or «|».
+// A pasted list: «квартира; имя; телефон; плата; депозит; оплачено; мест в квартире; заметка» (the last four may be left out). Tabs (Excel, Google Sheets), «;» or «|».
 function parseList(text) {
   var rows = [], bad = [];
   String(text || '').split(/\r?\n/).forEach(function (line, i) {
@@ -56,10 +56,13 @@ function parseList(text) {
     var phone = (c[2] || '').replace(/\D/g, '');
     if (c.length < 4 || !c[0] || !c[1] || !sum(3)) bad.push('Строка ' + (i + 1) + ': нужны квартира, имя, телефон и плата');
     else if (phone && phone.length !== 10 && phone.length !== 11) bad.push('Строка ' + (i + 1) + ': проверьте телефон');
-    else rows.push({ flat: c[0], name: c[1], phone: c[2] || '', rent: sum(3), deposit: sum(4), paid: sum(5) });
+    else rows.push({ flat: c[0], name: c[1], phone: c[2] || '', rent: sum(3), deposit: sum(4), paid: sum(5), beds: sum(6), note: c[7] || '' });
   });
   return { rows: rows, bad: bad };
 }
+
+// 77011112233 -> 8 701 111 22 33, the way it is written in a notebook.
+function ruPhone(d) { return /^7\d{10}$/.test(d) ? '8 ' + d.slice(1, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7, 9) + ' ' + d.slice(9) : d ? '+' + d : ''; }
 
 /* ---------- Excel ---------- */
 var CRC = null;
@@ -164,13 +167,13 @@ root.HomesUI = function (x) {
 
   /* ---------- the list ---------- */
   var TONE = { paid: 's-paid', part: 's-pay', wait: 's-pay', late: 's-cancel', none: 's-done' };
-  function row(p, withFlat) {
+  function row(p, withFlat, n) {
     var s = stand(p), tone = p.leftOn ? 's-done' : s.old ? 's-cancel' : TONE[s.st];
     var text = p.leftOn ? 'выехал ' + ruDay(p.leftOn) : s.st === 'none' ? 'платит с ' + monthName(firstMonth(p)).toLowerCase() : s.st === 'paid' ? 'оплачено ' + fmt(s.due) :
       s.st === 'part' ? 'осталось ' + fmt(s.left) + ' из ' + fmt(s.due) : s.st === 'late' ? 'просрочено ' + s.late + ' дн., ' + fmt(s.left) : 'ждём ' + fmt(s.left);
     if (s.old) text += ' + старый долг ' + fmt(s.old);
     var pay = (!p.leftOn && s.left > 0) || s.old > 0;
-    return '<div class="hm-row ' + tone + '"><button type="button" class="hm-who" data-act="hm-open" data-id="' + p.id + '"><b>' + esc(p.name) + '</b><span>' + (withFlat ? esc(fname(flat(p.flatId))) + ' · ' : '') + text + '</span>' +
+    return '<div class="hm-row ' + tone + '"><button type="button" class="hm-who" data-act="hm-open" data-id="' + p.id + '"><b>' + (n ? n + '. ' : '') + esc(p.name) + '</b>' + (p.phone ? '<span class="hm-tel">' + ruPhone(p.phone) + '</span>' : '<span class="hm-warn">нет телефона</span>') + '<span>' + (withFlat ? esc(fname(flat(p.flatId))) + ' · ' : '') + text + '</span>' +
       (p.contract || p.leftOn ? '' : '<span class="hm-warn">нет договора</span>') + '</button>' +
       (pay ? '<button type="button" class="btn pri sm" data-act="hm-pay" data-id="' + p.id + '">Оплатил</button>' : p.leftOn ? '' : s.st === 'paid' ? '<span class="hm-ok" aria-hidden="true">✓</span>' : '') + '</div>';
   }
@@ -207,7 +210,7 @@ root.HomesUI = function (x) {
       if (B.view === 'free' && free <= 0) return '';
       if (q && !list.length && f.name.toLowerCase().indexOf(q) < 0) return '';
       return '<section class="card hm-flat"><div class="hm-fh"><b>' + esc(fname(f)) + '</b><span class="muted">' + all.length + ' из ' + f.beds + '</span><button type="button" class="lnk" data-act="hm-flat" data-id="' + f.id + '">Изменить</button></div>' +
-        (f.note ? '<small class="hm-note">' + esc(f.note) + '</small>' : '') + list.map(function (p) { return row(p); }).join('') +
+        (f.note ? '<small class="hm-note">' + esc(f.note) + '</small>' : '') + list.map(function (p) { return row(p, false, all.indexOf(p) + 1); }).join('') +
         (free > 0 ? '<button type="button" class="hm-free" data-act="hm-new" data-id="' + f.id + '">+ Заселить <span>свободно мест: ' + free + '</span></button>' : '') + '</section>';
     }).join('');
     return out ? '<div class="hm-grid">' + out + '</div>' : '<div class="card empty">' + (B.view === 'free' ? 'Свободных мест нет' : 'Никого не нашли') + '</div>';
@@ -240,7 +243,7 @@ root.HomesUI = function (x) {
     var s = stand(p), a = account(p, B.d.payments, p.leftOn ? p.leftOn.slice(0, 7) : B.month), debt = a.rows.reduce(function (t, r) { return t + r.left; }, 0);
     var pays = B.d.payments.filter(function (y) { return y.personId === p.id; }).reverse(), log = B.d.log.filter(function (l) { return l.personId === p.id; });
     var line = function (k, v) { return v ? '<div class="sum-line"><span class="muted">' + k + '</span><span>' + v + '</span></div>' : ''; };
-    var tel = function (n) { return n ? '<a href="tel:+' + esc(n) + '">+' + esc(n) + '</a>' : ''; };
+    var tel = function (n) { return n ? '<a href="tel:+' + esc(n) + '">' + ruPhone(n) + '</a>' : ''; };
     var h = '<div class="muted">' + esc(fname(flat(p.flatId))) + (p.leftOn ? ' · выехал ' + ruDay(p.leftOn) : '') + '</div>' +
       '<div class="xblk ' + (debt ? s.late || s.old || p.leftOn ? 's-cancel' : 's-pay' : 's-paid') + '"><b>' + (debt ? 'Осталось оплатить: ' + fmt(debt) : 'Всё оплачено') + '</b>' + (a.ahead ? '<span>Оплачено вперёд: ' + fmt(a.ahead) + '</span>' : '') +
       a.rows.slice(-6).reverse().map(function (r) { return '<div class="sum-line"><span>' + monthName(r.month) + '</span><span>' + (r.left ? fmt(r.got) + ' из ' + fmt(r.due) : fmt(r.due) + ' ✓') + '</span></div>'; }).join('') + '</div>';
@@ -283,7 +286,7 @@ root.HomesUI = function (x) {
     else if (P.k === 'flats') { t = 'Добавить квартиры'; h = fld('prefix', 'Название перед номером (необязательно)', 'text', ' placeholder="например: А-"') + '<div class="pair">' + sum('from', 'С номера') + sum('to', 'По номер') + '</div>' + sum('beds', 'Мест в каждой') + '<small>Одна квартира: одинаковый номер в обоих полях. Число мест потом можно изменить у каждой.</small>' + foot('hm-flats-save', 'Добавить'); }
     else if (P.k === 'list') {
       var r = parseList(F.text); t = 'Вставить список';
-      h = '<div class="fs14">Каждый жилец на своей строке, через точку с запятой:<br><b>квартира; имя; телефон; плата; депозит; уже оплатил</b><br><span class="muted">Пример: 5; Айдана Е.; 87010000000; 60000; 30000; 60000</span></div><small>Новые квартиры создадутся сами, мест в них будет по числу людей. Свободные места добавите потом кнопкой «Изменить».</small>' + sel('month', 'Платят с месяца', months(addMonth(B.d.today.slice(0, 7), -4), 9)) +
+      h = '<div class="fs14">Каждый жилец на своей строке, через точку с запятой:<br><b>квартира; имя; телефон; плата; депозит; уже оплатил; мест в квартире; заметка</b><br><span class="muted">Пример: 5; Айдана Е.; 87010000000; 60000; 30000; 60000; 3</span></div><small>Последние четыре можно не писать. Новые квартиры создадутся сами. Всё потом можно изменить.</small>' + sel('month', 'Платят с месяца', months(addMonth(B.d.today.slice(0, 7), -4), 9)) +
         '<div class="fld"><label for="hm-text">Список</label><textarea id="hm-text" data-hm="text">' + esc(F.text || '') + '</textarea></div><div id="hm-check">' + listCheck(r) + '</div>' + foot('hm-list-save', 'Добавить всех');
     }
     return '<div class="cardwrap"><div class="panel" role="dialog" aria-modal="true" aria-label="' + esc(t) + '"><div class="ph"><div class="t">' + esc(t) + '</div><button type="button" class="icon-btn" data-act="hm-close" aria-label="Закрыть">' + X + '</button></div>' + h + '</div></div>';
@@ -330,7 +333,7 @@ root.HomesUI = function (x) {
     'hm-new-save': function () { var F = B.form; save('Жилец заселён', 'POST', '/people', Object.assign({}, F, { rent: clean(F.rent), deposit: clean(F.deposit) || 0, firstSum: clean(F.firstSum) })); },
     'hm-edit': function () {
       var p = person(B.panel.id), r = p.rents[p.rents.length - 1].amount;
-      open({ k: 'edit', id: p.id }, { flatId: p.flatId, name: p.name, phone: p.phone, rent: r, rent0: r, rentFrom: openMonth(B.d.today) < firstMonth(p) ? firstMonth(p) : openMonth(B.d.today), deposit: p.deposit, movedIn: p.movedIn, contract: p.contract, until: p.until, parent: p.parent, parentPhone: p.parentPhone, note: p.note });
+      open({ k: 'edit', id: p.id }, { flatId: p.flatId, name: p.name, phone: ruPhone(p.phone), rent: r, rent0: r, rentFrom: openMonth(B.d.today) < firstMonth(p) ? firstMonth(p) : openMonth(B.d.today), deposit: p.deposit, movedIn: p.movedIn, contract: p.contract, until: p.until, parent: p.parent, parentPhone: ruPhone(p.parentPhone), note: p.note });
     },
     'hm-edit-save': function () {
       var F = B.form, b = { flatId: F.flatId, name: F.name, phone: F.phone, deposit: clean(F.deposit) || 0, movedIn: F.movedIn, contract: !!F.contract, until: F.until, parent: F.parent, parentPhone: F.parentPhone, note: F.note };
