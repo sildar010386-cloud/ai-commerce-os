@@ -14,7 +14,7 @@ class Tone(unittest.TestCase):
 
     def test_robot_answer_is_generated_again(self):
         bad = {"reply": "Вы хорошо организовали свой порядок посещений, это удобно и безопасно для вас."}
-        self.assertEqual(self.ask(bad, {"reply": "мои звонят уже из лифта"}), "Мои звонят уже из лифта")
+        self.assertEqual(self.ask(bad, {"reply": "значит, звонят уже из лифта"}), "Значит, звонят уже из лифта")
         self.assertIsNone(self.ask(bad, bad, bad))
         self.assertEqual(len(self.calls), 3)
         self.assertNotIn("не подошло", self.calls[0]["system"]); self.assertIn("не подошло", self.calls[1]["system"])
@@ -28,11 +28,23 @@ class Tone(unittest.TestCase):
 
     def test_lively_answers_pass_copies_do_not(self):
         self.assertEqual(len(a.EXAMPLE_ANSWERS), 5)
-        for s in ("Не дам, привык к нему", "Зато рубашка ароматная", "У вас халат на пенсии уже", "Именно его снимают первым, да"):
+        for s in ("Свитер ещё нас переживёт", "Зато рубашка ароматная", "У вас халат на пенсии уже", "Именно его снимают первым, да"):
             self.assertEqual(self.ask({"reply": s}), s)
-        self.assertEqual(self.ask({"reply": "Берегите его, таких мало."}, {"reply": "Мои звонят от подъезда"}), "Мои звонят от подъезда")   # copied from the prompt
+        self.assertEqual(self.ask({"reply": "Берегите его, таких мало."}, {"reply": "Значит, звонят от подъезда"}), "Значит, звонят от подъезда")   # copied from the prompt
         for branch in ("ai", "story"):
             self.assertLess(len(a.build_system("ru", branch, "спасибо")), 4000)
+
+    def test_nothing_about_the_owner(self):   # owner 2026-12-28
+        for branch in ("ai", "story"):
+            self.assertNotRegex(a.build_system("ru", branch, "спасибо"), r"(?i)ильдар|супатаев|40 лет|алматы|10 лет|2016|сотрудник|от рекламы|самоирони")
+        for s in ("Меня зовут Ильдар", "Мне 40, и ничего", "Мне сорок", "У меня тоже такие дела", "Мой свитер старше", "Тогда я их сделаю",
+                  "Я тоже так делаю", "Я однажды гладил кружкой", "Я уволил всех"):
+            self.assertIsNone(self.ask(*[{"reply": s}] * 3), s)
+        for s in ("Значит, прощание удалось", "Мама у вас золото", "Халат заслужил отпуск"):
+            self.assertEqual(self.ask({"reply": s}), s)
+        fixed = [x for v in a.SUPPORT_POOL.values() for x in v] + list(a.DECLINE.values()) + list(a.WA_REPLY.values()) + [a.BOT_REPLY]
+        for s in fixed:
+            self.assertNotRegex(s, r"(?i)ильдар|супатаев|\bпуть|чем закончится|мотивирует")
 
     def test_bot_question_is_answered_honestly(self):
         for s in ("А вы бот?", "это робот пишет", "вам ИИ отвечает?"):
