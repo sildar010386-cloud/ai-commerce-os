@@ -8,6 +8,8 @@ Short warm replies in the commenter's language (Russian or Kazakh). Owner 2026-1
 
 Rules first, AI second (docs/director/ARCHITECTURE_V1.md: code before LLM):
 - trigger word («пар») -> left to funnel.py;
+- comment under a SELLING post about a city, clothes, price, any question -> fixed answer with the WhatsApp link (selling.py, owner 2026-12-29);
+- a bare number under a poll -> the chosen option is put into the prompt, so the model answers the choice, not «Спасибо»;
 - buying intent (цена, где купить, бағасы қанша, ...) -> fixed personal reply with the WhatsApp link, 🔥 to the bot, CRM lead;
 - offers of services (agencies, MLM, crypto) -> fixed polite decline;
 - empty comment (sticker/photo) -> a short emoji reply;
@@ -23,10 +25,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tools.crm.client import post as crm_post  # noqa: E402
 from funnel import CFG, is_keyword  # noqa: E402
 from replies import reply, unanswered  # noqa: E402
+import selling  # noqa: E402
 
-INTENT = re.compile(r"цен|сколько стоит|почем|почём|где купить|как купить|как заказать|заказ|хочу такой|хочу такую|"
-                    r"где взять|ссылк|доставк|каспи|kaspi|в наличии|(?<!что )(?<!чё )(?<!что же )продаете|(?<!что )(?<!чё )продаёте|"
-                    r"бағасы|бағаны|бағасын|\bбаға\b|қанша|қалай алуға|қалай алам|тапсырыс|сатып алу|сатып алғым|\bбар ма\b", re.I)
+# reach posts only (a selling post has its own rules in selling.py): a clear wish to buy, not any «заказала», «цены выросли», «на каспи»
+INTENT = re.compile(r"сколько (это |он |она )?стоит|поч[её]м|какая цена|цена\s*\?|^\W*цен[ауы]\W*$|(где|как) (это |такой |такую |можно |у вас |вас )*(купить|взять|заказать|приобрести)|"
+                    r"хочу (такой|такую|купить|заказать)|(скиньте|дайте|можно) ссылк|(что|чё) (вы |же вы |же )?прода[её]те|\bвы прода[её]те|"
+                    r"бағасы|бағаны|бағасын|\bбаға\b|қалай алуға|қалай алам|тапсырыс бер|сатып алу|сатып алғым", re.I)
 # offers of services / promotion / MLM / crypto -> polite fixed decline (no model involved)
 OFFER = re.compile(r"приведем|приведём|приводим|приведу|продвижен|раскрутк|таргетолог|настро\w+ таргет|\bsmm\b|агентств|лидогенер|клиентов (для|вам|бизнесу)|"
                    r"сетевой|млм|\bmlm\b|крипт|инвестиц|пассивный доход|пассивный заработок|заработок в интернете|"
@@ -67,8 +71,8 @@ BOT_ASK = re.compile(r"\bбот\b|\bробот\b|нейросет|чат ?gpt|\b
 BOT_REPLY = "Отвечать мне помогает ИИ, я этого не скрываю 🙂"
 DECLINE = {"ru": "Спасибо за предложение, пока не нужно 🙏",
            "kk": "Рақмет! Әзірге қажет емес 🙏"}
-WA_REPLY = {"ru": "Спасибо! Напишите мне в WhatsApp, всё расскажу: {wa}",
-            "kk": "Рақмет! WhatsApp-қа жазыңыз, бәрін айтып беремін: {wa}"}
+WA_REPLY = {"ru": "Спасибо! Напишите нам в WhatsApp, всё расскажем: {wa}",
+            "kk": "Рақмет! WhatsApp-қа жазыңыз, бәрін айтып береміз: {wa}"}
 LANG_NOTE = {
     "ru": "Язык ответа: русский.",
     "kk": "Язык ответа: КАЗАХСКИЙ. Комментарий написан по-казахски, ответь по-казахски простым разговорным языком, "
@@ -119,6 +123,13 @@ def has_letters(text):
 
 def n_words(text):
     return len(re.findall(r"\w+", text or ""))
+
+
+def option(post, text):
+    """«3» under a numbered poll -> the text of option 3 (None when it is not a number or there is no such option)."""
+    m = re.fullmatch(r"\W*(\d)\W*", text or "")
+    o = m and re.search(rf"^{m[1]}[.)] *(.+)$", post or "", re.M)
+    return o[1].strip() if o else None
 
 
 def classify(text):
@@ -179,6 +190,22 @@ def ask_model(post, comment, lang, branch, refused=()):
     return True, text[0].upper() + text[1:]
 
 
+def decide(c, wa):
+    """(branch, answer, lead) for one comment; the only place where the order of the rules is set."""
+    text, post = (c.get("text") or "").strip(), c.get("context") or c.get("post", "")
+    lang = detect_lang(text)
+    if c.get("selling") and text and not OFFER.search(text) and not (BOT_ASK.search(text) and n_words(text) <= 12):
+        branch, answer = selling.pick(text, lang, wa, int(re.sub(r"\D", "", c["id"]) or 0), c.get("linked"))
+        if branch:
+            return "sell:" + branch, answer, branch in selling.LEADS
+    chosen = option(post, text)
+    if chosen:
+        return "ai", ai_reply(post, f"{text} (это вариант «{chosen}»)", "ru", "ai"), False
+    branch = classify(text)
+    answer = fixed_answer(branch, lang, wa) or (ai_reply(post, text, lang, branch) if branch in ("ai", "story") else None)
+    return branch, answer, branch == "intent"
+
+
 def fixed_answer(branch, lang, wa):
     if branch == "intent":
         return WA_REPLY[lang].format(wa=wa)
@@ -235,6 +262,9 @@ def examples():
             print("answer  : AI\n--- SYSTEM ---\n" + build_system(lang, branch, text) + "\n--- USER ---\n" + user_prompt(post, text))
 
 
+SELL_POST = ("Кому нужен один прибор вместо двух? Утюг 2 в 1: и утюг, и отпариватель.\n\nНапишите, что гладите чаще всего: рубашки, платья или детские вещи.\n\n"
+             "Для заказа ссылка на WhatsApp в шапке профиля.")
+SELL_EXAMPLES = ["Шымкент", "рубашки", "Сколько стоит?", "А пуховик возьмёт?", "На каспи дешевле", "Глажу только на Новый год 😂", "Муж пусть гладит", "Бағасы қанша?", "Класс!"]
 TONE = [  # (post, comment): everyday posts of December 2026
     ("Гости пишут: «Мы уже у подъезда». Что вы прячете первым?\n\nУ меня вся одежда со стула летит в спальню. Дверь закрываю и говорю: туда нельзя, там ремонт.",
      ["Ведро с водой ставлю на видное место, типа я уборкой занимаюсь)))", "Ничего не прячу, у меня только по договорённости приходят", "Себя 😂"]),
@@ -248,15 +278,23 @@ TONE = [  # (post, comment): everyday posts of December 2026
      ["Минимум час", "Мы ещё и у машины полчаса стоим", "А вас как зовут?", "Сколько вам лет?", "А вы чем занимаетесь?"]),
     ("В каждом доме есть человек, который к празднику всё постирал, погладил, накрыл стол и сел последним.\n\nКто это у вас? Самое время сказать ему спасибо.",
      ["Мама", "Это я, и спасибо никто не говорит", "Муж 😄"]),
+    ("31 декабря, гости уже в лифте, а рубашка вот такая.\n\nЧто делаете: быстро гладите, надеваете жилетку сверху или весь вечер стоите к ёлке боком? 😄",
+     ["Жилетка", "Боком к ёлке", "Надену другую", "Гости свои, переживут"]),
+    ("Честно: ваш шкаф перед Новым годом похож на левую половину или на правую?\n\nМожно одним словом. Левые, не стесняйтесь, вас больше 😄\n(На фото слева мятая ткань, справа ровная.)",
+     ["Левая", "Правая", "Левее левой"]),
+    ("Каникулы до 10 января. Где сейчас школьная форма?\n\n1. Постирана, поглажена, висит в шкафу\n2. В корзине для белья\n3. Там, где её сняли в последний день\n\nТретий вариант самый честный 😄 Пишите цифру.",
+     ["3", "1", "2 😂", "У нас форма на стуле живёт"]),
 ]
 
 
 def live_examples():
     """Dry-run helper: send the sample comments to the real model (needs CRM_API_KEY), print answers, publish nothing."""
+    for text in SELL_EXAMPLES:
+        branch, answer, _ = decide({"id": "1", "text": text, "context": SELL_POST, "selling": True}, "wa.me/...")
+        print(f"SELLING [{branch}] {text!r} -> {answer!r}")
     for post, comments in TONE:
         for text in comments:
-            branch = classify(text)
-            answer = fixed_answer(branch, "ru", "wa.me/...") or ai_reply(post, text, "ru", branch)
+            branch, answer, _ = decide({"id": "1", "text": text, "context": post}, "wa.me/...")
             print(f"EXAMPLE [{branch}] {text!r} -> {answer!r}")
 
 
@@ -275,11 +313,11 @@ def main(dry):
         if is_keyword(text):
             continue  # funnel.py answers trigger words with the WhatsApp link
         lang = detect_lang(text)
-        branch = classify(text)
-        answer = fixed_answer(branch, lang, wa) or (ai_reply(c.get("context") or c.get("post", ""), text, lang, branch) if branch in ("ai", "story") else None)
+        branch, answer, lead = decide(c, wa)
         if branch == "kk_manual" and not dry and fresh(c):
             tg(f"Казахский комментарий без ответа: @{c['user']} «{text}» — ответьте сами.\n{c['permalink']}")
-        lead = branch == "intent"
+        if branch in ("sell:complaint", "sell:doubt", "sell:cheaper") and not dry and fresh(c):
+            tg(f"⚠️ Threads: @{c['user']} пишет «{text}» под постом «{c['post']}». Ответил вежливо, посмотрите сами.\n{c['permalink']}")
         print(json.dumps(c, ensure_ascii=False), f"[{lang}/{branch}] ->", answer)
         if dry or not answer:
             continue

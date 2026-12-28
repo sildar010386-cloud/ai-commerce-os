@@ -6,7 +6,7 @@
 Owner decision 2026-10-12: Claude answers every comment himself, without asking first, at every check.
 Replies are logged to content/comments/threads.jsonl.
 """
-import json, os, sys, time
+import json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from publish_thread import call, publish_container, wait_ready  # noqa: E402
 
@@ -23,9 +23,17 @@ def unanswered(n=30):
         for c in conv:
             if c.get("username") != ME and c["id"] not in answered:
                 out.append({"id": c["id"], "user": c.get("username"), "text": c.get("text", ""), "at": c["timestamp"],
-                            "post": p["text"].splitlines()[0][:80], "permalink": p.get("permalink"),
-                            "context": context(p["text"], c, by_id)})
+                            "post": (p.get("text") or " ").splitlines()[0][:80], "permalink": p.get("permalink"),
+                            "context": context(p.get("text") or "", c, by_id),
+                            # selling.py: the post itself sends people to WhatsApp / this person already got the link here
+                            "selling": bool(re.search(r"whatsapp|ватсап|вотсап", p.get("text") or "", re.I)), "linked": linked(c, conv, by_id)})
     return out
+
+
+def linked(c, conv, by_id):
+    """True if we already gave this person the WhatsApp link under this post."""
+    return any(x.get("username") == ME and "wa.me/" in (x.get("text") or "")
+               and by_id.get((x.get("replied_to") or {}).get("id"), {}).get("username") == c.get("username") for x in conv)
 
 
 def context(post, c, by_id):
