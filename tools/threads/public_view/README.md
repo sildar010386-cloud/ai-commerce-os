@@ -13,3 +13,5 @@ Rules: default browser settings only (no user-agent spoofing, no stealth, no log
 stop on a login wall or block. Views are visible only on permalink pages; counters equal to 0 are not shown.
 Paths inside the scripts point to a session scratchpad: pass or edit the output folder before use.
 Raw texts of other people's posts are not committed to this public repository.
+
+- `profiles.js HANDLE ...` → `prof/HANDLE.json`; `comments.js HANDLE/CODE ...` → `post/CODE.json` (views + visible replies). Create `prof/` and `post/` in the scratchpad first. Used for `docs/analytics/ANALYSIS_THREADS_SELLERS_2026-12-29.md`.
