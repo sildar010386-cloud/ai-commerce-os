@@ -13,3 +13,5 @@
 - Запуск (делает Claude): GitHub Actions → `tg-bridge.yml` → Run workflow, поля `message_id` (id сообщения; пусто = самое новое сообщение с файлом от владельца по getUpdates) и `tag` (по умолчанию `inbox`). Workflow лежит в ветке `claude/ai-ecommerce-automation-3n1lgz`, код — в `claude/practical-mendel-vjtsd5`.
 - Результат: файл `ГГГГ-ММ-ДД_<id>_<имя>` в релизе `inbox` репозитория `bikas-music`; повторный запуск того же сообщения пропускает загрузку («already there»).
 - Проверка без секретов Telethon: `python3 tools/telegram/bridge.py --dry-run` (покажет, какое сообщение будет взято).
+
+- **Threads, удаление постов (проверено 28.12.2026):** у ключа нет права `threads_delete`, запрос на удаление возвращает 403. Посты удаляет владелец в приложении. При продлении ключа (до 28.01.2027) можно добавить это право.
