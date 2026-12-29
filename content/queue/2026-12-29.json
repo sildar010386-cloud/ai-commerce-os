@@ -15,7 +15,9 @@
   "code": "T-405",
   "title": "Мы Bikas Home, магазин товаров для дома из Алматы. Решили не показывать сто товаров сразу, а взять один",
   "type": "продажа",
-  "approved": true
+  "approved": true,
+  "done": "13:00",
+  "url": "https://www.threads.com/@ildar.s6/post/Dhhmhwom73z"
  },
  {
   "time": "16:00",
