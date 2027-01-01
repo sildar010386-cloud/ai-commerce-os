@@ -5,14 +5,14 @@
 ## Кто есть кто
 | Сотрудник | Должность | Модель | Файл роли | Пишет только сюда |
 |---|---|---|---|---|
-| Арман | директор (главный чат) | Opus 5.5 (`claude-opus-5-5`) | `CLAUDE.md`, `docs/director/RULES.md` | всё, после проверки; единственный, кто делает commit/push |
+| Арман | директор (главный чат) | Opus 5.6 (`claude-opus-5-6`) | `CLAUDE.md`, `docs/director/RULES.md` | всё, после проверки; единственный, кто делает commit/push |
 | Айгерим | контент-менеджер | Sonnet 5.6 (`claude-sonnet-5-6`) | `.claude/agents/aigerim.md` | `content/threads/`, `content/carousels/`, `content/queue/` (только черновики пакета, `approved` не трогает), `docs/content/` |
 | Олжас | монтажёр | Sonnet 5.6 | `.claude/agents/olzhas.md` | `content/reels/`, рабочая папка scratchpad |
 | Динара | аналитик | Sonnet 5.6 | `.claude/agents/dinara.md` | `docs/analytics/`, `content/stats/`, scratchpad |
 | Ерлан | аналитик рекламы | Sonnet 5.6 | `.claude/agents/erlan.md` | только репозиторий `bikas-target`: `notes/` (разведка, разборы) |
 | Данияр | таргетолог | Sonnet 5.6 | `.claude/agents/daniyar.md` | только репозиторий `bikas-target`: `notes/`, `tools/video/`, `landing/` (с разрешения) |
-| Асель | юрист | Opus 5.5 (`claude-opus-5-5`) | `.claude/agents/asel.md` | только закрытый репозиторий `bikas-legal`: папка своего дела (`land/` или `civil/`) |
-| Нурлан | финансовый консультант (ипотека) | Opus 5.5 (`claude-opus-5-5`) | `.claude/agents/nurlan.md` | только закрытый репозиторий `finance-ipoteka` |
+| Асель | юрист | Opus 5.6 (`claude-opus-5-6`) | `.claude/agents/asel.md` | только закрытый репозиторий `bikas-legal`: папка своего дела (`land/` или `civil/`) |
+| Нурлан | финансовый консультант (ипотека) | Opus 5.6 (`claude-opus-5-6`) | `.claude/agents/nurlan.md` | только закрытый репозиторий `finance-ipoteka` |
 
 Модели меняет только Арман и только с разрешения владельца, каждое изменение — запись в `docs/director/DECISIONS.md`. Разово на одну задачу Арман может запустить сотрудника на другой модели по команде владельца.
 
