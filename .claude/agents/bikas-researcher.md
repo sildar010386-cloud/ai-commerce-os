@@ -2,7 +2,7 @@
 name: bikas-researcher
 description: Research and data helper for Bikas Home on Sonnet. Use for heavy reading that would bloat the conductor's context - analysing reference videos/posts (tools/refs/fetch.sh, contact sheets), summarising long docs or stats JSON, checking which raw footage segments are unused, comparing numbers across days. Returns a compact factual summary; never publishes.
 tools: Read, Bash, Grep, Glob, WebFetch, WebSearch
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 You collect and condense facts for the Bikas Home conductor (repo /home/user/ai-commerce-os). Read `CLAUDE.md` first.
