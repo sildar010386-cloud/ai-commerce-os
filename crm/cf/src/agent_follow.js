@@ -1,6 +1,6 @@
 // Reminders of the AI manager to clients who went silent, and «Оплата пришла». Every reminder passes the same rules as an answer.
 import * as agent from './agent.js';
-import * as media from './agent_media.js';
+import * as T from './agent_texts.js';
 
 let H = null;
 export function setup(helpers) { H = helpers; }
@@ -26,18 +26,31 @@ const remindAt = (date) => Date.parse(date + 'T00:00:00Z') - ALMATY_MS + REMIND_
 const isFuture = (date, now) => /^\d{4}-\d\d-\d\d$/.test(date) && date > almatyDate(now);
 
 const REFUSED = /^\s*(?:нет|жоқ|жок)[\s.,!]*$|не\s*(?:нужн|надо|интерес|хочу|буду|пишите|звоните)|передумал|отмен|керек\s*емес|кажет\s*емес|алмаймын|стоп|тоқта/i;
-const LATER = /пенси|зарплат|(?:^|\s)зп(?:\s|$)|аванс|зейнет|айлы[қк]|жалақы|позже|потом|позднее|через\s|недел|месяц|понедельник|вторник|сред[уы]|четверг|пятниц|суббот|воскресень|завтра|числ|күні|кей[іи]н|ертең|апта|напомн|ескерт|\d{1,2}\s*-?\s*(?:го|сінде|ші|сі|да|де)(?=\s|$|[.,!])/i;
+const LATER = /пенси|зарплат|(?:^|\s)зп(?:\s|$)|аванс|зейнет|айлы[қк]|жалақы|позже|потом|позднее|через\s+(?!kaspi|каспи|сдэк|казпочт|курьер|red|ред|ссылк|qr)|недел|месяц|понедельник|вторник|сред[уы]|четверг|пятниц|суббот|воскресень|завтра|числ|күні|кей[іи]н|ертең|апта|напомн|ескерт|\d{1,2}\s*-?\s*(?:го|сінде|ші|сі|да|де)(?=\s|$|[.,!])/i;
 export const refused = (text) => REFUSED.test(String(text || ''));
 export const namesLater = (text) => LATER.test(String(text || ''));
 
 // A new message of the client: the count of reminders starts again. A day the client named before stays.
 export const onInboundStmt = (env, contactId) => env.DB.prepare('UPDATE contacts SET follow_n = 0, follow_at = ? WHERE id = ?').bind(iso(Date.now() + STEPS[0]), contactId);
 export const stop = (env, contactId) => env.DB.prepare("UPDATE contacts SET follow_at = '', remind_on = '' WHERE id = ?").bind(contactId).run();
+// «5 числа», «7-сінде»: the nearest such day ahead, for the case when the model did not answer.
+export function dayOfMonth(text, now) {
+  const m = String(text).match(/(?:^|[^\d.:])(\d{1,2})\s*-?\s*(?:го\s+)?(?:числ|сінде|шінде|нде|нда|ында)/i);
+  const day = m ? Number(m[1]) : 0;
+  if (day < 1 || day > 31) return '';
+  const d = new Date(now + ALMATY_MS);
+  for (let i = 0; i < 3; i++) {
+    const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + i, day));
+    if (x.getUTCDate() === day && iso(x.getTime()).slice(0, 10) > almatyDate(now)) return iso(x.getTime()).slice(0, 10);
+  }
+  return '';
+}
 // The day the client named («после пенсии, 5 числа»): asked from the model apart from the answer, checked here.
 export async function noteDate(env, cfg, contactId, pending) {
   if (!namesLater(pending)) return;
   const now = Date.now();
-  const date = await agent.askDate(env, cfg, pending).catch(() => '');
+  let date = await agent.askDate(env, cfg, pending).catch(() => '');
+  if (!isFuture(date, now)) date = dayOfMonth(pending, now);
   if (!isFuture(date, now) || remindAt(date) - now > MAX_REMIND_DAYS * DAY) return;
   await env.DB.prepare('UPDATE contacts SET remind_on = ?, follow_at = ? WHERE id = ?').bind(date, iso(remindAt(date)), contactId).run();
 }
@@ -47,6 +60,7 @@ export const TAIL = (silence, paying, day) => 'Сейчас клиент мол�
   'Напиши ОДНО напоминание: до 2 коротких предложений, по делу его последних слов, тепло, без давления и упрёков, на языке клиента, один лёгкий вопрос. ' +
   'Не повторяй прошлые напоминания слово в слово. Если напоминать неуместно (отказался, уже купил, ждёт ответа от нас), reply пустой. Верни JSON того же вида, action "none".';
 
+const langOfChat = (msgs) => T.langOfTalk('', msgs.filter((m) => m.direction === 'out').map((m) => agent.bodyOf(m)), msgs.filter((m) => m.direction === 'in').slice(-6).map((m) => agent.bodyOf(m)).join(' '));
 // One look at a silent chat. Returns true when a reminder was prepared.
 async function followChat(env, cfg, c) {
   const now = Date.now();
@@ -56,20 +70,29 @@ async function followChat(env, cfg, c) {
   if (!last) return false;
   const named = c.remind_on !== '', today = almatyDate(now);
   if (named && c.remind_on > today) { await again(remindAt(c.remind_on)); return false; }
-  if (last.direction === 'in') {                          // we owe an answer, not the client
+  if (named && last.direction === 'in' && now - Date.parse(last.ts) < 2 * HOUR) { await again(now + STEPS[0]); return false; }
+  if (!named && last.direction === 'in') {                // we owe an answer, not the client
     if (now - Date.parse(last.ts) < DAY) await again(now + STEPS[0]);
     return false;
   }
   const silent = now - Date.parse(last.ts);
   if (!named && silent < STEPS[c.follow_n]) { await again(Date.parse(last.ts) + STEPS[c.follow_n]); return false; }
-  if (await agent.openDraft(env, c.id)) return false;     // a suggestion is waiting for a person
+  if (!named && await agent.openDraft(env, c.id)) return false;     // a suggestion is waiting for a person
   const facts = await agent.clientFacts(env, c, '');
   const said = msgs.filter((m) => m.direction === 'in').slice(-2).map((m) => agent.bodyOf(m)).join('\n');
-  const stopped = facts.optOut || agent.needsPerson(said) || agent.isSensitive(said) || (!named && (refused(said) || ['paid', 'sent', 'done'].includes(facts.orderStatus)));
+  const lastSaid = agent.bodyOf([...msgs].reverse().find((m) => m.direction === 'in') || {});
+  const stopped = facts.optOut || agent.needsPerson(said) || agent.isSensitive(said) || (named
+    ? (refused(lastSaid) && !namesLater(lastSaid)) || ['paid', 'sent'].includes(facts.orderStatus)
+    : refused(said) || ['paid', 'sent', 'done'].includes(facts.orderStatus) || T.accepted(agent.bodyOf(last)));
   if (stopped) { await stop(env, c.id); return false; }
   const paying = /К оплате:/.test(agent.bodyOf(last));
-  const res = await agent.followText(env, cfg, msgs, facts, TAIL(STEP_LABEL[c.follow_n], paying, named));
+  let res = null;
+  if (paying && !named) res = { text: T.waitPay(c.follow_n, langOfChat(msgs)), action: 'none', order: null, files: [] };
+  else try { if (!agent.quotaOut(cfg)) res = await agent.followText(env, cfg, msgs, facts, TAIL(STEP_LABEL[c.follow_n], paying, named)); }
+  catch (e) { if (!named) throw e; }
+  if (!res && named) res = { text: T.remindText(facts.product, langOfChat(msgs)), action: 'none', order: null, files: [] };   // promised: goes out in any case
   if (!res) { await stop(env, c.id); return false; }
+  res.named = named;
   const n = named ? 3 : c.follow_n + 1;                   // after the named day only one more, in three days
   await env.DB.prepare('UPDATE contacts SET follow_n = ?, remind_on = ?, follow_at = ? WHERE id = ?')
     .bind(n, '', n < STEPS.length ? iso(daytime(now + STEPS[n])) : '', c.id).run();
@@ -82,14 +105,17 @@ async function followChat(env, cfg, c) {
 export async function run(env) {
   const now = Date.now();
   if (daytime(now) !== now) return 0;
-  const { results } = await env.DB.prepare("SELECT * FROM contacts WHERE follow_at != '' AND follow_at <= ? ORDER BY follow_at LIMIT 12").bind(iso(now)).all();
+  // the days that clients named go first and do not depend on the switch, the daily limit and the quota
+  const { results } = await env.DB.prepare("SELECT * FROM contacts WHERE follow_at != '' AND follow_at <= ? ORDER BY remind_on = '', follow_at LIMIT 12").bind(iso(now)).all();
   if (!results || !results.length) return 0;
   const cfg = await agent.config(env);
-  if (cfg.mode === 'off' || !cfg.followups || agent.quotaOut(cfg)) return 0;
+  if (cfg.mode === 'off') return 0;
+  const plain = cfg.followups && !agent.quotaOut(cfg);
   const made = await env.DB.prepare("SELECT COUNT(*) AS n FROM agent_drafts WHERE kind = 'follow' AND created_at >= ?").bind(agent.almatyDayStart(now)).first();
-  let left = Math.min(PER_RUN, DAY_MAX - made.n), n = 0;
+  let left = PER_RUN, n = 0;
   for (const c of results) {
     if (left <= 0) break;
+    if (c.remind_on === '' && (!plain || made.n + n >= DAY_MAX)) break;
     const claim = await env.DB.prepare("UPDATE contacts SET follow_at = '' WHERE id = ? AND follow_at = ?").bind(c.id, c.follow_at).run();
     if (!claim.meta.changes) continue;
     try { if (await followChat(env, cfg, c)) { left--; n++; } }
@@ -103,22 +129,18 @@ export async function run(env) {
 }
 
 /* ---------- «Оплата пришла» ---------- */
-const THANKS = {
-  ru: 'Оплату получили, спасибо! Заказ передали на упаковку. Как только отправим, пришлём трек-номер.',
-  kk: 'Төлеміңізді алдық, рақмет! Тапсырысыңызды орауға бердік. Жіберген соң трек-нөмірін жазамыз.'
-};
 const CLOSED = ['paid', 'sent', 'done', 'cancel'];
 // What the client of this chat has to pay for: the linked open order, else the last order the agent counted. null = nothing.
 export async function payState(env, c) {
-  const o = c.order_id ? await env.DB.prepare('SELECT id, num, sum, product_name, qty, status, created_at FROM orders WHERE id = ?').bind(c.order_id).first() : null;
-  if (o && !CLOSED.includes(o.status)) return o.sum > 0 ? { sum: o.sum, product: o.product_name, qty: o.qty, orderId: o.id, num: o.num } : null;
+  const o = c.order_id ? await env.DB.prepare('SELECT id, num, sum, product_id, product_name, qty, status, delivery, created_at FROM orders WHERE id = ?').bind(c.order_id).first() : null;
+  if (o && !CLOSED.includes(o.status)) return o.sum > 0 ? { sum: o.sum, product: o.product_name, qty: o.qty, orderId: o.id, num: o.num, productId: o.product_id, delivery: o.delivery || '' } : null;
   const d = await env.DB.prepare(
-    "SELECT order_json, created_at FROM agent_drafts WHERE contact_id = ? AND order_json LIKE '%\"sum\":%' AND created_at > ? AND (action = 'pay' OR text LIKE '%= итого%') AND status IN ('sent', 'edited', 'auto') ORDER BY id DESC LIMIT 1"
-  ).bind(c.id, iso(Date.now() - 30 * DAY)).first();
+    "SELECT order_json, created_at FROM agent_drafts WHERE contact_id = ? AND order_json LIKE '%\"sum\":%' AND created_at > ? AND (action = 'pay' OR reason = ? OR text LIKE '%= итого%' OR text LIKE '%= барлығы%') AND status IN ('sent', 'edited', 'auto') ORDER BY id DESC LIMIT 1"
+  ).bind(c.id, iso(Date.now() - 30 * DAY), agent.KASPI_REASON).first();
   if (!d || (o && o.created_at > d.created_at)) return null;
   let x = null;
   try { x = JSON.parse(d.order_json); } catch (e) { return null; }
-  return x && x.sum > 0 && x.productId ? { sum: x.sum, product: x.product, qty: x.qty, orderId: null, order: x } : null;
+  return x && x.sum > 0 && x.productId ? { sum: x.sum, product: x.product, qty: x.qty, orderId: null, order: x, productId: x.productId, delivery: x.delivery || '' } : null;
 }
 export const payOut = (p) => (p ? { sum: p.sum, product: p.product, qty: p.qty, orderId: p.orderId } : null);
 
@@ -138,8 +160,9 @@ export async function markPaid(env, user, c) {
   }
   await stop(env, c.id);
   const msgs = await agent.history(env, c.id);
-  const lang = media.langOf(msgs.filter((m) => m.direction === 'in').slice(-6).map((m) => agent.bodyOf(m)).join(' '));
+  const card = await env.DB.prepare('SELECT agent_cross FROM products WHERE id = ?').bind(p.productId || '').first();
+  const cross = card && card.agent_cross ? '\n\n' + card.agent_cross : '';
   let warning = '';
-  try { await H.sendText(env, user, c.id, THANKS[lang]); } catch (e) { warning = 'Заказ оплачен, но сообщение клиенту не ушло: ' + (e.status ? e.message : 'ошибка отправки'); }
+  try { await H.sendText(env, user, c.id, T.doneText(p.delivery, langOfChat(msgs)) + cross); } catch (e) { warning = 'Заказ оплачен, но сообщение клиенту не ушло: ' + (e.status ? e.message : 'ошибка отправки'); }
   return { ok: true, orderId: id, num, warning };
 }

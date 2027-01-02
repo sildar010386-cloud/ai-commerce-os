@@ -459,7 +459,7 @@ root.ClientsUI = function (x) {
   }
   function cardState(p) {
     if (!B.cards[p.id]) {
-      B.cards[p.id] = { agentOk: p.agentOk, kind: p.kind, composition: p.composition, card: p.card, first: p.first || '', open: false,
+      B.cards[p.id] = { agentOk: p.agentOk, kind: p.kind, composition: p.composition, card: p.card, first: p.first || '', cross: p.cross || '', open: false,
         prices: p.prices.map(function (v) { return v.qty + ' = ' + v.price + (v.label ? ' ' + v.label : ''); }).join('\n') };
     }
     return B.cards[p.id];
@@ -484,7 +484,7 @@ root.ClientsUI = function (x) {
       return '<div class="bx-photo"><img src="' + esc(fileUrl(f.id)) + '" alt="Фото товара" loading="lazy">' +
         '<button type="button" class="btn sm dng" data-act="bx-file-del" data-v="' + esc(f.id) + '" data-k="photo">Убрать</button></div>';
     }).join('');
-    return '<div class="bx-block"><div class="fs14 muted">Фото товара (не больше ' + MAX_PHOTOS + ')</div>' + (thumbs ? '<div class="bx-photos">' + thumbs + '</div>' : '') +
+    return '<div class="bx-block"><div class="fs14 muted">Фото товара (не больше ' + MAX_PHOTOS + '). Уходят, только если клиент попросил второй раз</div>' + (thumbs ? '<div class="bx-photos">' + thumbs + '</div>' : '') +
       (list.length < MAX_PHOTOS ? '<div><button type="button" class="btn" data-act="bx-photo-add" data-v="' + esc(p.id) + '"' + (B.up ? ' disabled' : '') + '>' + (busy ? 'Загружаем…' : 'Добавить фото') + '</button></div>' : '') + '</div>';
   }
   function slotHTML(topic, lang) {
@@ -605,9 +605,10 @@ root.ClientsUI = function (x) {
       return '<div class="post-row"><div class="col12 bx-main">' + head + (p.problem ? '<div class="notice">' + esc(p.problem) + '</div>' : '') +
         select('cards.' + p.id + '.kind', c.kind, KINDS, 'Тип товара') +
         '<div class="fld"><label>Первое сообщение клиенту из рекламы<textarea class="ta90" maxlength="1500" data-bx="cards.' + p.id + '.first">' + esc(c.first) + '</textarea></label>' +
-        '<small class="muted">Описание, цена и вопрос «Из какого вы города?». Уходит сразу, без ИИ.</small></div>' + photosHTML(p) + area('cards.' + p.id + '.composition', c.composition, 'Состав (для косметики и БАДов обязательно)') +
+        '<small class="muted">Описание, цена и вопрос «Из какого вы города?». Уходит сразу, без ИИ и без фото.</small></div>' + photosHTML(p) + area('cards.' + p.id + '.composition', c.composition, 'Состав (для косметики и БАДов обязательно)') +
         area('cards.' + p.id + '.card', c.card, 'Карточка: что это, доставка, что можно обещать', 'Только проверенные факты') +
         area('cards.' + p.id + '.prices', c.prices, 'Цены, по строке: количество = сумма', '1 = 9900\n2 = 17800') +
+        area('cards.' + p.id + '.cross', c.cross, 'Что предложить после заказа (один раз, вместе с «Заказ принят»)', 'Можно оставить пустым') +
         '<label class="row-flex"><input type="checkbox" data-bx="cards.' + p.id + '.agentOk"' + (c.agentOk ? ' checked' : '') + '> Агент может предлагать этот товар</label>' +
         '<div><button type="button" class="btn pri" data-act="bx-card-save" data-v="' + p.id + '">Сохранить</button></div></div></div>';
     }).join('') || '<div class="muted">Сначала добавьте товар в разделе «Склад».</div>';
@@ -620,7 +621,7 @@ root.ClientsUI = function (x) {
       (a.payLink ? '' : '<div class="notice">Нет ссылки на оплату: добавьте её в Настройках, иначе агент будет звать человека.</div>') +
       '<div class="card col12"><div class="fw6">Что делает агент</div><div class="row-flex">' + modes + '</div><div class="fw6">Кому отвечает</div><div class="row-flex">' + scopes + '</div>' +
       '<div class="fw6">Напоминать тем, кто замолчал</div><div class="row-flex">' + chip(!!a.followups, 'bx-followups', '1', 'Включено') + chip(!a.followups, 'bx-followups', '0', 'Выключено') + '</div>' +
-      '<small class="muted">Через 30 минут, 4 часа, сутки и трое суток, только с 10:00 до 21:00. Если клиент назвал день, напомнит в этот день.</small>' +
+      '<small class="muted">Через 30 минут, 4 часа, сутки и трое суток, только с 10:00 до 21:00. Если клиент назвал день, напомнит в этот день обязательно, даже когда напоминания выключены.</small>' +
       input('fee', B.fee, 'Доставка курьером по Алматы, ₸', ' inputmode="numeric"') + '<div><button type="button" class="btn" data-act="bx-fee">Сохранить доставку</button></div></div>' +
       notifyHTML(a.notify) +
       '<div class="fw6">Сегодня</div><div class="kpis">' + k.map(function (v, i) { return '<div class="card kpi kc' + (i % 4 + 1) + '"><div class="k">' + v[0] + '</div><div class="v">' + v[1] + '</div></div>'; }).join('') + '</div>' +
@@ -804,7 +805,7 @@ root.ClientsUI = function (x) {
     'bx-card-save': async function (t) {
       var id = t.dataset.v, c = B.cards[id];
       try {
-        await api('PATCH', '/api/agent/products/' + id, { agentOk: c.agentOk, kind: c.kind, composition: c.composition, card: c.card, first: c.first, prices: parsePrices(c.prices) });
+        await api('PATCH', '/api/agent/products/' + id, { agentOk: c.agentOk, kind: c.kind, composition: c.composition, card: c.card, first: c.first, cross: c.cross, prices: parsePrices(c.prices) });
         toast('Сохранено', 'ok'); delete B.cards[id]; await loadAgent();
       } catch (e) { fail(e); }
     },

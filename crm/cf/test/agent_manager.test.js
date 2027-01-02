@@ -84,22 +84,25 @@ describe('the manager in the CRM', { skip }, () => {
     assert.equal((await h.admin('GET', '/api/agent')).data.files.length, 3);
   });
 
-  test('a client from an advertisement gets the product’s own first message with photos, without the model', async () => {
+  test('a client from an advertisement gets the product’s own first message without photos and without the model; photos only for those who insist', async () => {
     await h.T({ calls: [], replies: [say('Отправим Казпочтой по предоплате, 3 дня.')] });
     const p = phone(1);
     await write(p, 'Здравствуйте! Меня интересует массажёр для шеи');
     const items = await drain();
-    assert.deepEqual([items.map((i) => i.type), items[0].text, (await calls()).length], [['text', 'image', 'image'], FIRST, 0]);
+    assert.deepEqual([items.map((i) => i.type), items[0].text, (await calls()).length], [['text'], FIRST, 0]);
     // the next answer comes from the model; the recording about the post goes with it once
     await write(p, 'Астана');
     assert.deepEqual((await drain()).map((i) => i.type), ['text', 'voice']);
     await write(p, 'а почтой точно?');
     assert.deepEqual((await drain()).map((i) => i.type), ['text']);
-    // a photo on request, even when the model calls a person
-    await h.T({ replies: [say('', 'handoff')] });
+    // photos: a promise first, the photos for the second request, even when the model calls a person
+    await h.T({ replies: [say('', 'handoff'), say('', 'handoff')] });
     await write(p, 'скиньте фото');
-    const got = await drain();
-    assert.deepEqual([got.map((i) => i.type), got[0].text], [['text', 'image', 'image'], 'Отправляю фото.']);
+    let got = await drain();
+    assert.deepEqual([got.map((i) => i.type), /который вы видели в рекламе/.test(got[0].text)], [['text'], true]);
+    await write(p, 'нет, всё-таки пришлите фото');
+    got = await drain();
+    assert.deepEqual(got.map((i) => i.type), ['text', 'image', 'image']);
   });
 
   test('an old client who came from a new advertisement is asked about the new product', async () => {
@@ -135,16 +138,26 @@ describe('the manager in the CRM', { skip }, () => {
     await drain();
   });
 
-  test('Kaspi Red: the client is told at once, the manager gets a notice', async () => {
+  test('Kaspi Red: the number first, then the manager gets a notice with the sum', async () => {
     notices.length = 0;
-    const p = phone(4);
+    const p = phone(4), order = { product: 'Массажёр', qty: 1, name: 'Айгуль Тестова', city: 'Астана', address: 'ул. Тестовая, 1', payment: 'red' };
     await write(p, 'Здравствуйте! Меня интересует массажёр для шеи');
     await drain();
-    await write(p, 'а через Kaspi Red можно?');
-    assert.match((await drain())[0].text, /выставим вам счёт в Kaspi/);
+    await h.T({ replies: [say('Отлично!', 'pay', order), say('Принято', 'none', order)] });
+    await write(p, 'верно, через Kaspi Red');
+    assert.match((await drain())[0].text, /ваш номер Kaspi.*этот или другой/);
+    assert.equal(notices.length, 0);
+    await write(p, 'этот');
+    assert.match((await drain())[0].text, /выставит счёт на 12 990 ₸/);
     assert.equal(notices.length, 1);
-    assert.match(notices[0], /выставьте клиенту счёт[\s\S]*Товар: Массажёр/);
+    assert.match(notices[0], /выставьте клиенту счёт[\s\S]*Товар: Массажёр, 1 шт\., 12 990 ₸[\s\S]*Оплата: Kaspi Red/);
     assert.ok(!notices[0].includes(p));
+    const open = (await h.manager('GET', '/api/chats/' + (await chatOf(p)).id)).data;
+    assert.equal(open.pay.sum, 12990, 'the button «Оплата пришла» is there');
+    await h.T({ replies: [say('Спасибо')] });
+    await write(p, 'оплатила');
+    assert.match((await drain())[0].text, /проверим оплату/);
+    assert.match(notices[1], /Клиент прислал чек|оплат/i);
   });
 
   test('reminders: 30 min, 4 h, a day, three days, then silence; not at night, not after a refusal', async () => {
@@ -188,7 +201,7 @@ describe('the manager in the CRM', { skip }, () => {
     await h.at(almaty(12) + 24 * DAY);
     const p = phone(8), day = new Date(h.now() + 5 * HOUR + 3 * DAY).toISOString().slice(0, 10);
     await write(p, 'Здравствуйте! Меня интересует массажёр для шеи'); await drain();
-    await h.T({ calls: [], replies: [say('Хорошо, напомню.'), JSON.stringify({ remind_on: day })] });
+    await h.T({ calls: [], replies: [JSON.stringify({ remind_on: day }), say('Хорошо, напомню.')] });
     await write(p, 'после пенсии, через три дня'); await drain();
     assert.equal((await chatOf(p)).remind_on, day);
     await h.T({ replies: [say('Вы просили напомнить. Оформляем?')] });
@@ -197,6 +210,27 @@ describe('the manager in the CRM', { skip }, () => {
     await h.at(almaty(11, 5) + 27 * DAY); await h.cron();
     assert.deepEqual((await drain()).map((i) => i.text), ['Вы просили напомнить. Оформляем?']);
     assert.equal((await chatOf(p)).remind_on, '');
+  });
+
+  test('the named day is kept and the reminder goes out even when the model fails and reminders are off; a refusal cancels it', async () => {
+    await alone();
+    await settings({ followups: false });
+    const t0 = Date.parse((await h.one("SELECT MAX(ts) AS t FROM messages")).t);
+    await h.at(Math.floor((t0 + 5 * HOUR) / DAY) * DAY - 5 * HOUR + DAY + 12 * HOUR);
+    const now = new Date(h.now() + 5 * HOUR), target = new Date(now.getTime() + 2 * DAY);
+    const p = phone(13), q = phone(14);
+    await h.T({ error: 'model is down', replies: [] });
+    for (const x of [p, q]) { await write(x, `Возьму ${target.getUTCDate()} числа, после пенсии`); await drain(); }
+    assert.equal((await chatOf(p)).remind_on, target.toISOString().slice(0, 10));
+    await h.T({ error: '', replies: [say('Поняла вас, всего доброго!')] });
+    await write(q, 'нет, не нужно'); await drain();
+    await h.T({ error: 'model is down' });
+    await h.at(Date.parse(target.toISOString().slice(0, 10) + 'T06:05:00Z')); await h.cron();
+    const got = await drain();
+    assert.equal(got.length, 1);
+    assert.match(got[0].text, /просили напомнить сегодня/);
+    await h.T({ error: '' });
+    await settings({ followups: true });
   });
 
   test('draft mode: a reminder is only a suggestion; switched off: nothing', async () => {
@@ -209,9 +243,9 @@ describe('the manager in the CRM', { skip }, () => {
     assert.equal((await drain()).length, 0);
     const id = (await chatOf(p)).id;
     let d = (await h.manager('GET', '/api/chats/' + id)).data.draft;
-    assert.deepEqual([d.kind, d.files.length], ['reply', 2]);
+    assert.deepEqual([d.kind, d.files.length], ['reply', 0]);
     await h.manager('POST', `/api/agent/drafts/${d.id}/send`, {});
-    assert.deepEqual((await drain()).map((i) => i.type), ['text', 'image', 'image']);
+    assert.deepEqual((await drain()).map((i) => i.type), ['text']);
     await settings({ followups: false });
     await h.at(h.now() + 40 * MIN); await h.cron();
     assert.equal((await h.manager('GET', '/api/chats/' + id)).data.draft, null);
@@ -220,10 +254,16 @@ describe('the manager in the CRM', { skip }, () => {
     assert.equal((await drain()).length, 0);
     d = (await h.manager('GET', '/api/chats/' + id)).data.draft;
     assert.deepEqual([d.kind, d.text], ['follow', 'Ещё думаете?']);
+    // the day the client named, in this mode: a notice, a person presses «Отправить»
+    notices.length = 0;
+    await h.db.prepare('UPDATE contacts SET remind_on = ?, follow_at = ? WHERE id = ?').bind(new Date(h.now() + 5 * HOUR).toISOString().slice(0, 10), new Date(h.now() - 1000).toISOString(), id).run();
+    await h.T({ replies: [say('Вы просили напомнить')] });
+    await h.cron();
+    assert.match(notices.join(), /Клиент просил напомнить сегодня/);
   });
 
   test('«Оплата пришла»: an order, the status, the thank-you, no reminders after it', async () => {
-    const p = phone(10), order = { product: 'Массажёр', qty: 2, name: 'Айгуль', city: 'Астана', address: 'ул. Тестовая, 1' };
+    const p = phone(10), order = { product: 'Массажёр', qty: 2, name: 'Айгуль Тестова', city: 'Астана', address: 'ул. Тестовая, 1' };
     await h.T({ replies: [say('Отлично!', 'pay', order)] });
     await write(p, 'Беру два массажёра, Айгуль, Астана, ул. Тестовая, 1, отправляйте почтой, я согласна на предоплату, всё верно, жду от вас ссылку на оплату прямо сейчас, спасибо большое вам');
     const id = (await chatOf(p)).id;
@@ -239,7 +279,7 @@ describe('the manager in the CRM', { skip }, () => {
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const o = await h.one('SELECT * FROM orders WHERE id = ?', r.data.orderId);
     assert.deepEqual([o.status, o.sum, o.qty, o.product_name, o.traffic, o.num], ['paid', 25980, 2, 'Массажёр', 'organic', r.data.num]);
-    assert.match((await drain())[0].text, /Оплату получили, спасибо/);
+    assert.match((await drain())[0].text, /^Спасибо за оплату! Заказ принят ✅[\s\S]*Квитанция с трек-номером[\s\S]*2-5 рабочих дней/);
     assert.equal((await h.manager('GET', '/api/chats/' + id)).data.pay, null);
     assert.equal((await h.manager('POST', `/api/chats/${id}/agent-paid`, {})).status, 409, 'never twice');
     assert.equal((await chatOf(p)).follow_at, '');

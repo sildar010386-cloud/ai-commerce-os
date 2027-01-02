@@ -61,7 +61,7 @@ export const asksPhoto = (text) => ASKS_PHOTO.test(text) && !NOT_PRODUCT.test(te
 // A recording goes out once per chat, in the language of the answer, next to the text that speaks about the same thing.
 export function pickVoice(files, { pending, reply, sentIds }) {
   const low = String(reply || '').toLowerCase();
-  const topic = FEAR.test(pending) ? 'trust' : /казпочт|қазпошта/.test(low) && /предоплат|алдын ала/.test(low) ? 'post' : /курьер/.test(low) && /алмат/.test(low) ? 'courier' : '';
+  const topic = FEAR.test(pending) ? 'trust' : /казпочт|қазпошта/.test(low) && /предоплат|после оплаты|алдын ала|төле/.test(low) ? 'post' : /курьер/.test(low) && /алмат/.test(low) ? 'courier' : '';
   const f = topic && files.find((x) => x.kind === 'voice' && x.topic === topic && x.lang === langOf(reply));
   return f && !sentIds.has(f.id) ? [f.id] : [];
 }
