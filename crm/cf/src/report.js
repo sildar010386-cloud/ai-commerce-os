@@ -5,6 +5,8 @@ const HOUR = 22, DAYS = 7, DAY_MS = 86400000, ALMATY_MS = 5 * 3600000;
 // even shows no order at all at that spend in about 5 % of cases, so stopping it is rarely a mistake. Before that it is too early.
 const ENOUGH = 3, GROW_ORDERS = 5, GROW_SHARE = 0.5;
 const SOLD = ['paid', 'sent', 'done'];
+// Owner 2027-01-02: «Оплачен» in Almaty means delivered, the order is closed; only parcels wait for «Отправлен». All orders up to this day are closed.
+const PARCEL = ['Казпочта', 'СДЭК'], CLOSED_TO = '2027-01-02';
 
 let H = null;
 export function setup(helpers) { H = helpers; }
@@ -46,7 +48,7 @@ export async function build(env, today) {
     S('SELECT id, name, price FROM products WHERE active = 1'),
     S('SELECT key, data FROM finance'),
     S('SELECT code, product_id, product_name FROM target_texts'),
-    S("SELECT id, num, status, product_id, product_name, qty, sum, traffic, is_repeat, created_at FROM orders WHERE example = 0 AND status != 'cancel'"),
+    S("SELECT id, num, status, product_id, product_name, qty, sum, traffic, is_repeat, delivery, created_at FROM orders WHERE example = 0 AND status != 'cancel'"),
     S('SELECT order_id, product_id, qty, sum FROM order_items'),
     S("SELECT order_id, at, detail FROM audit WHERE action = 'status'"),
     S('SELECT c.product_id, s.date, s.amount_kzt, s.source FROM ad_spend s JOIN ad_campaigns c ON c.id = s.campaign_id WHERE s.date >= ? AND s.date <= ?', from, today),
@@ -99,7 +101,7 @@ export async function build(env, today) {
     else if (fresh) r.thinks++;
   }
   const open = (st) => orders.filter((o) => o.status === st).sort((a, b) => a.num - b.num);
-  return { today, from, rows: [...rows.values()], toShip: open('paid').map((o) => ({ num: o.num, day: paidOn.get(o.id) || dayOf(o.created_at) })), toPay: open('pay').map((o) => o.num), finance, byId };
+  return { today, from, rows: [...rows.values()], toShip: open('paid').filter((o) => PARCEL.includes(o.delivery)).map((o) => ({ num: o.num, day: paidOn.get(o.id) || dayOf(o.created_at) })).filter((o) => o.day > CLOSED_TO), toPay: open('pay').map((o) => o.num), finance, byId };
 }
 
 const list = (nums) => nums.slice(0, 10).map((n) => '№' + n).join(', ') + (nums.length > 10 ? ` и ещё ${nums.length - 10}` : '');
@@ -130,7 +132,7 @@ export function text(d) {
   out.push('', 'ИТОГО ЗА ДЕНЬ', `Написали: ${d.rows.reduce((t, r) => t + r.wrote, 0)}, заказы: ${sum('orders')} на ${tg(sum('rev'))}, отправлено: ${sum('sent')}`);
   if (sum('orders') || sum('ads')) out.push(`Реклама: ${tg(sum('ads'))}, прибыль: ${tg(d.rows.reduce((t, r) => t + (r.day.profit === null ? 0 : r.day.profit) - r.day.ads, 0))}` + (lost ? ' (без товаров, где нет закупки)' : ''));
   const todo = [];
-  if (d.toShip.length) todo.push(`📦 Оплачены, но не отмечены отправленными: ${d.toShip.length} (${list(d.toShip.map((o) => o.num))}), самый старый от ${ddmm(d.toShip.reduce((m, o) => (o.day < m ? o.day : m), d.today))}`);
+  if (d.toShip.length) todo.push(`📦 Оплачены, ждут отправки почтой: ${d.toShip.length} (${list(d.toShip.map((o) => o.num))}), самый старый от ${ddmm(d.toShip.reduce((m, o) => (o.day < m ? o.day : m), d.today))}`);
   if (d.toPay.length) todo.push(`💳 Ждут оплаты: ${d.toPay.length} (${list(d.toPay)})`);
   if (todo.length) out.push('', ...todo);
   if (quiet.length) out.push('', `Без движения ${DAYS} дней: ${quiet.slice(0, 10).join(', ')}`);

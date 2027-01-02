@@ -51,10 +51,10 @@ test('report: a day in the shop', { skip: H.skip }, async () => {
     // client 2 was answered and keeps silent; client 3 ordered
     await h.q('UPDATE contacts SET last_message_at = ? WHERE phone = ?', iso(day + 60000), H.phone(2));
     const order = async (b) => { const r = await a('POST', '/api/orders', Object.assign({ name: 'Тест', phone: H.phone(3), city: 'Астана' }, b)); assert.equal(r.status, 201); return r.data.id; };
-    const won = await order({ productId: cream, qty: 2, sum: 9990, traffic: 'target', status: 'new' });
+    const won = await order({ productId: cream, qty: 2, sum: 9990, traffic: 'target', status: 'new', delivery: 'Казпочта' });
     assert.equal((await a('PATCH', '/api/orders/' + won, { status: 'paid' })).status, 200);
     await h.q('UPDATE contacts SET order_id = ? WHERE phone = ?', won, H.phone(3));
-    await order({ productId: lamp, qty: 1, sum: 5000, status: 'paid' });
+    await order({ productId: lamp, qty: 1, sum: 5000, status: 'paid', delivery: 'Курьер' });
     assert.equal((await due()).text, null);                                          // noon
 
     await h.at(H.almaty(22, 5) + 86400000 * 3);
@@ -68,7 +68,7 @@ test('report: a day in the shop', { skip: H.skip }, async () => {
     assert.match(block('ЛАМПА'), /Заказы: 1 на 5 000 ₸, отправлено: 0\n• Прибыль: не считаю/);
     assert.match(block('ТОВАР НЕ ОПРЕДЕЛЁН'), /^.*\n• Написали: 1\n• Ждут нашего ответа: 1$/);
     assert.equal(block('ИТОГО'), 'ИТОГО ЗА ДЕНЬ\nНаписали: 4, заказы: 2 на 14 990 ₸, отправлено: 0\nРеклама: 10 000 ₸, прибыль: −3 610 ₸ (без товаров, где нет закупки)');
-    assert.match(t, /Оплачены, но не отмечены отправленными: 2 \(№\d+, №\d+\)/);
+    assert.match(t, /Оплачены, ждут отправки почтой: 1 \(№\d+\), самый старый/);
     assert.match(t, /Без движения 7 дней: Швабра$/);
     assert.ok(!/7701|Тест/.test(t), 'no client data');
     assert.ok((await due()).text);                                                   // not delivered: asked again
