@@ -81,13 +81,15 @@ async function followChat(env, cfg, c) {
   const facts = await agent.clientFacts(env, c, '');
   const said = msgs.filter((m) => m.direction === 'in').slice(-2).map((m) => agent.bodyOf(m)).join('\n');
   const lastSaid = agent.bodyOf([...msgs].reverse().find((m) => m.direction === 'in') || {});
-  const stopped = facts.optOut || agent.needsPerson(said) || agent.isSensitive(said) || (named
+  const paidNoAddress = !named && facts.orderStatus === 'paid' && !/курьер/i.test(facts.delivery) && (!facts.address || !T.bothNames(facts.orderName));      // nothing can be sent without it
+  const stopped = !paidNoAddress && (facts.optOut || agent.needsPerson(said) || agent.isSensitive(said) || (named
     ? (refused(lastSaid) && !namesLater(lastSaid)) || ['paid', 'sent'].includes(facts.orderStatus)
-    : refused(said) || ['paid', 'sent', 'done'].includes(facts.orderStatus) || T.accepted(agent.bodyOf(last)));
+    : refused(said) || ['paid', 'sent', 'done'].includes(facts.orderStatus) || T.accepted(agent.bodyOf(last))));
   if (stopped) { await stop(env, c.id); return false; }
-  const paying = /К оплате:/.test(agent.bodyOf(last));
+  const paying = T.PAY_MARK.test(agent.bodyOf(last));
   let res = null;
-  if (paying && !named) res = { text: T.waitPay(c.follow_n, langOfChat(msgs)), action: 'none', order: null, files: [] };
+  if (paidNoAddress) res = { text: (facts.address ? T.fullName : T.askAddress)(langOfChat(msgs)), action: 'none', order: null, files: [] };
+  else if (paying && !named) res = { text: T.waitPay(c.follow_n, langOfChat(msgs)), action: 'none', order: null, files: [] };
   else try { if (!agent.quotaOut(cfg)) res = await agent.followText(env, cfg, msgs, facts, TAIL(STEP_LABEL[c.follow_n], paying, named)); }
   catch (e) { if (!named) throw e; }
   if (!res && named) res = { text: T.remindText(facts.product, langOfChat(msgs)), action: 'none', order: null, files: [] };   // promised: goes out in any case
@@ -144,13 +146,36 @@ export async function payState(env, c) {
 }
 export const payOut = (p) => (p ? { sum: p.sum, product: p.product, qty: p.qty, orderId: p.orderId } : null);
 
+// The name and the address often come after the link: the newest ones the agent has read since.
+async function addLater(env, contactId, x) {
+  const { results } = await env.DB.prepare("SELECT order_json FROM agent_drafts WHERE contact_id = ? AND order_json != '' AND created_at > ? ORDER BY id DESC LIMIT 8").bind(contactId, iso(Date.now() - 30 * DAY)).all();
+  let way = '';
+  for (const r of results || []) {
+    let o = null;
+    try { o = JSON.parse(r.order_json); } catch (e) { continue; }
+    if (o.productId && o.productId !== x.productId) continue;
+    if (!way && ['СДЭК', 'Казпочта'].includes(o.delivery)) way = x.delivery = o.delivery;                   // changed after the link
+    if (!x.address && o.address) { x.address = o.address; if (o.city) x.city = o.city; }
+    if (!x.nameGiven && o.nameGiven) { x.name = o.name; x.nameGiven = true; }
+  }
+  return x;
+}
+// A paid order without an address: what the client has written now goes into it.
+export async function fillOrder(env, orderId, order) {
+  const b = {};
+  if (order && order.address) b.address = order.address;
+  if (order && order.nameGiven) b.name = order.name;
+  if (orderId && Object.keys(b).length) await H.patchOrder(env, { email: 'agent' }, String(orderId), b);
+}
+
 export async function markPaid(env, user, c) {
   const p = await payState(env, c);
   if (!p) H.fail(409, 'Не вижу заказа, который ждёт оплаты. Оформите заказ и поставьте «Оплачен» в нём.');
-  let id = p.orderId, num = null;
+  let id = p.orderId, num = null, named = true;
   if (id) { await H.patchOrder(env, user, String(id), { status: 'paid' }); num = p.num; }
   else {
-    const x = p.order;
+    const x = await addLater(env, c.id, p.order);
+    named = !!x.nameGiven;
     const row = await H.createOrder(env, user, {
       name: x.name || c.name || 'Клиент', phone: c.phone || '', city: x.city, address: x.address, productId: x.productId, qty: x.qty, sum: x.sum,
       delivery: x.delivery, source: 'WhatsApp', traffic: c.traffic === 'old' ? '' : c.traffic, targetCode: c.target_code, status: 'paid'
@@ -159,10 +184,13 @@ export async function markPaid(env, user, c) {
     await env.DB.prepare('UPDATE contacts SET order_id = ? WHERE id = ?').bind(id, c.id).run();
   }
   await stop(env, c.id);
+  const saved = await env.DB.prepare('SELECT name, address, delivery FROM orders WHERE id = ?').bind(id).first();
+  const post = !/курьер/i.test(saved.delivery || ''), noAddress = post && !String(saved.address || '').trim(), noName = post && !(named && T.bothNames(saved.name));
+  if (noAddress || noName) await env.DB.prepare('UPDATE contacts SET follow_n = 0, follow_at = ? WHERE id = ?').bind(iso(daytime(Date.now() + STEPS[0])), c.id).run();
   const msgs = await agent.history(env, c.id);
   const card = await env.DB.prepare('SELECT agent_cross FROM products WHERE id = ?').bind(p.productId || '').first();
   const cross = card && card.agent_cross ? '\n\n' + card.agent_cross : '';
   let warning = '';
-  try { await H.sendText(env, user, c.id, T.doneText(p.delivery, langOfChat(msgs)) + cross); } catch (e) { warning = 'Заказ оплачен, но сообщение клиенту не ушло: ' + (e.status ? e.message : 'ошибка отправки'); }
+  try { await H.sendText(env, user, c.id, T.doneText(saved.delivery || p.delivery, langOfChat(msgs)) + (noAddress ? '\n\n' + T.askAddress(langOfChat(msgs)) : noName ? '\n\n' + T.fullName(langOfChat(msgs)) : cross)); } catch (e) { warning = 'Заказ оплачен, но сообщение клиенту не ушло: ' + (e.status ? e.message : 'ошибка отправки'); }
   return { ok: true, orderId: id, num, warning };
 }

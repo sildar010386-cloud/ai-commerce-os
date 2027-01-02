@@ -34,7 +34,8 @@ test('rules applied to the model answer', async () => {
   const pay = (order = ORDER, extra) => run({ reply: 'Отлично!', action: 'pay', order }, extra);
 
   let r = pay();
-  assert.ok(r.text.startsWith('Выставляю счёт 🌿\nК оплате: 17 800 ₸\n' + LINK), r.text);
+  assert.match(r.text, /^Отлично! Оформляю заказ 🌿\n\n📦 Отпариватель, 2 шт\.\n🚚 Казпочта, бесплатно, 2-5 рабочих дней\nК оплате: 17 800 ₸/);
+  assert.ok(r.text.includes(LINK));
   assert.deepEqual([r.action, r.order.sum, r.order.delivery], ['pay', 17800, 'Казпочта']);
   // the model cannot change the sum or the link
   r = run({ reply: 'Оплатите https://evil.example/x', action: 'pay', order: ORDER });
@@ -45,8 +46,8 @@ test('rules applied to the model answer', async () => {
   for (const s of ['Цена 5000', 'всего 5 тыс', 'это 4 500 ₸']) assert.equal(run({ reply: s, action: 'none' }).reason, 'Сумма не из карточки', s);
   assert.equal(run({ reply: 'Один стоит 9 900 ₸, два — 17800 тг.', action: 'none' }).action, 'none');
   // missing data is asked for, unknown goods are not sold, no link in settings
-  r = pay(Object.assign({}, ORDER, { address: '', qty: 0 }));
-  assert.equal(r.action, 'none'); assert.match(r.text, /адрес, количество/); assert.ok(!r.text.includes(LINK));
+  r = pay(Object.assign({}, ORDER, { city: '', qty: 0 }));
+  assert.equal(r.action, 'none'); assert.match(r.text, /ваш город или село, сколько штук/); assert.ok(!r.text.includes(LINK));
   assert.match(pay(Object.assign({}, ORDER, { product: 'пылесос' })).text, /какой товар/);
   assert.equal(pay(Object.assign({}, ORDER, { qty: 3 })).action, 'handoff');
   assert.equal(pay(ORDER, { cfg: { payLink: '', courierFee: 1500 } }).action, 'handoff');
@@ -62,10 +63,18 @@ test('rules applied to the model answer', async () => {
   assert.match(r.reason, /ПРИОРИТЕТ: клиент просит до 18:00/);
   const t0 = await load('agent_texts.js');
   for (const [said, lang] of [[['Меня интересует крем', 'Қанша тұрады', 'Шымкент'], 'kk'], [['канша', 'Атырау', 'дорого екен'], 'kk'], [['сколько стоит', 'алдап кетсендер ше'], 'kk'], [['ия алам', 'Сериков Ерлан, Тәуке хан 15'], 'kk'], [['сколько стоит', 'Қабанбай батыр 11'], 'ru'], [['Здравствуйте!', 'Алматы'], 'ru'], [['қанша', 'давайте по-русски, мне одну'], 'ru']]) assert.equal(t0.clientLang(said), lang, said.join());
-  // the post office needs both names: asked once
-  r = pay(Object.assign({}, ORDER, { name: 'Айгуль' }));
-  assert.deepEqual([r.action, /фамилию и имя/.test(r.text)], ['none', true]);
-  assert.ok(pay(Object.assign({}, ORDER, { name: 'Айгуль' }), { sent: [r.text] }).text.includes(LINK));
+  // a prepaid order needs neither the name nor the address before the payment: they are asked for together with the link
+  r = pay(Object.assign({}, ORDER, { name: '', address: '' }));
+  assert.ok(r.action === 'pay' && r.text.includes(LINK) && /пришлите сюда чек и напишите:\n1\) фамилию и имя/.test(r.text), r.text);
+  assert.ok(!/фамилию и имя/.test(pay(Object.assign({}, ORDER, { address: '' }), { said: ['Абая 5-12'] }).text), 'written earlier');
+  assert.match(pay(Object.assign({}, ORDER, { city: 'Алматы', name: '', address: '' })).text, /ваше имя, адрес/);
+  for (const [s, yes] of [['Абая 5-12', 1], ['Сериков Ерлан, Тауке хан 15', 1], ['ул Жибек жолы, дом 3', 1], ['Төле би көшесі 50, 3 пәтер', 1], ['мне 3 штуки', 0], ['после 15 числа', 0], ['давайте 2 банки', 0], ['Астана', 0], ['за 23 980 тенге', 0]]) assert.equal(t0.looksAddress(s), !!yes, s);
+  // the region around Almaty goes by post; the parcel site may be named; the old address is taken from the last order
+  assert.equal(pay(Object.assign({}, ORDER, { city: 'Алматы облысы, Талғар' })).order.delivery, 'Казпочта');
+  assert.equal(run({ reply: 'Проверьте на сайте post.kz 🌿', action: 'none' }).reason, '');
+  assert.equal(run({ reply: 'Проверьте на post.kz.evil.com/a', action: 'none' }).action, 'handoff');
+  assert.equal(pay(Object.assign({}, ORDER, { address: 'прежний' }), { facts: { address: 'ул. Мира, 7' } }).order.address, 'ул. Мира, 7');
+  assert.match(pay(Object.assign({}, ORDER, { city: 'Алматы', time: 'в понедельник' })).text, /который вы назвали: в понедельник/);
   // Kaspi Red, instalments, an invoice to a number: first the number, then a person gets the notice with the sum
   for (const [s, way] of [['можно через Kaspi Red?', 'red'], ['а в рассрочку можно', 'installment'], ['выставьте счёт на мой номер', 'invoice'], ['скиньте счет на номер', 'invoice']]) {
     assert.equal(run({ reply: 'Да, есть', action: 'none' }, { pending: s }).action, 'none', s);
@@ -74,6 +83,9 @@ test('rules applied to the model answer', async () => {
   }
   assert.equal(pay(ORDER, { said: ['а через каспи ред можно?', 'беру', 'верно'] }).order.payment, 'red', 'asked earlier in the talk');
   assert.equal(pay(ORDER, { said: ['рассрочка не нужна', 'верно'] }).order.payment, '');
+  assert.equal(pay(ORDER, { said: ['через ред хочу', 'мне ред не дают', 'беру одну'] }).order.payment, '', 'Kaspi refused');
+  assert.match(pay(Object.assign({}, ORDER, { delivery: 'СДЭК' }), { sent: [pay().text] }).text, /^Хорошо, отправим через СДЭК/);
+  assert.match(pay(ORDER, { sent: [pay().text], pending: 'Сериков Ерлан, Абая 5-12' }).text, /^Спасибо, адрес записала\. Ссылка на оплату выше/);
   const asked = pay(Object.assign({}, ORDER, { payment: 'red' })).text;
   for (const s of ['да', 'этот', '87011112233']) {
     r = run({ reply: 'Принято', action: 'none', order: ORDER }, { pending: s, sent: [asked] });
@@ -89,10 +101,11 @@ test('rules applied to the model answer', async () => {
   for (const s of ['ещё не оплатила', 'как оплатить?']) assert.notEqual(said(s, [bill]), 'Проверьте чек', s);
   assert.notEqual(said('я же оплатила', [bill, 'Спасибо за оплату! Заказ принят ✅']), 'Проверьте чек');
   // 12 months of a card price, CDEK: known sums
-  for (const s of ['По 825 ₸ в месяц', 'Это 297 ₸ в день', 'СДЭК: 2 500-3 000 ₸ курьеру']) assert.equal(run({ reply: s, action: 'none' }).reason, '', s);
+  for (const s of ['По 825 ₸ в месяц', 'Это 297 ₸ в день', 'около 300 ₸ в день', 'СДЭК: 2 500-3 000 ₸ курьеру']) assert.equal(run({ reply: s, action: 'none' }).reason, '', s);
   // a Kazakh talk stays Kazakh in the texts of the code, also after a one-word answer
   r = run({ reply: 'Керемет!', action: 'pay', order: ORDER }, { sent: ['Бәрі дұрыс па? 🌿'], pending: 'ия' });
-  assert.match(r.text, /Төлем шотын жіберемін[\s\S]*К оплате: 17 800 ₸/);
+  assert.match(r.text, /Тапсырысыңызды рәсімдеймін[\s\S]*Төлеуге: 17 800 ₸/);
+  assert.match(pay(ORDER, { sent: [r.text] }).text, /^(?:Ссылка на оплату|Төлем сілтемесі)/, 'the Kazakh bill counts as sent');
   // the link is never sent twice for the same order; a new order gets it
   const first = pay().text;
   r = pay(ORDER, { sent: [first] });
@@ -109,6 +122,12 @@ test('rules applied to the model answer', async () => {
     assert.equal(r.action, 'handoff', reply); assert.equal(r.text, '', reply);
   }
   for (const pending of ['а при беременности можно?', 'хочу возврат', 'позовите менеджера']) assert.equal(run({ reply: 'Да', action: 'none' }, { pending }).action, 'handoff', pending);
+  // a person is needed: one sentence of the code, never two in a row
+  r = run({ reply: 'Да', action: 'none' }, { pending: 'хочу возврат' });
+  assert.deepEqual([r.text, r.byCode, r.reason], [t0.holding('sorry', 'ru'), true, 'Жалоба или возврат']);
+  assert.equal(run({ reply: 'Да', action: 'none' }, { pending: 'верните деньги', sent: [r.text] }).text, '');
+  assert.equal(run({ reply: 'Уточню', action: 'handoff', reason: 'Нет Kaspi' }).text, t0.holding('', 'ru'));
+  assert.equal(run({ reply: '', action: 'handoff', reason: 'Спам' }).text, '');
   assert.deepEqual(a.extractJson('Вот: {"reply":"a } b","action":"none"} конец'), { reply: 'a } b', action: 'none' });
   const t = await load('agent_texts.js');
   for (const x of [a.DEFAULT_CORE, ...['ru', 'kk'].flatMap((l) => [t.doneText('Казпочта', l), t.doneText('СДЭК', l), t.doneText('Курьер', l)])]) {
@@ -259,7 +278,7 @@ describe('agent in the CRM', { skip }, () => {
     await h.T({ replies: [say('Отлично', 'pay', order)] });
     await write(p, 'беру');
     d = (await drafts(p)).pop();
-    assert.ok(d.text.includes('К оплате: 9 900 ₸\n' + LINK), d.text);
+    assert.ok(d.text.includes('К оплате: 9 900 ₸') && d.text.includes(LINK), d.text);
     assert.equal((await h.admin('POST', `/api/agent/drafts/${d.id}/send`, {})).status, 200);
     await write(p, 'а куда платить?');
     d = (await drafts(p)).pop();

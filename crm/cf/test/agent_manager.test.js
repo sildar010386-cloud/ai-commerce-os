@@ -265,7 +265,7 @@ describe('the manager in the CRM', { skip }, () => {
   test('«Оплата пришла»: an order, the status, the thank-you, no reminders after it', async () => {
     const p = phone(10), order = { product: 'Массажёр', qty: 2, name: 'Айгуль Тестова', city: 'Астана', address: 'ул. Тестовая, 1' };
     await h.T({ replies: [say('Отлично!', 'pay', order)] });
-    await write(p, 'Беру два массажёра, Айгуль, Астана, ул. Тестовая, 1, отправляйте почтой, я согласна на предоплату, всё верно, жду от вас ссылку на оплату прямо сейчас, спасибо большое вам');
+    await write(p, 'Беру два массажёра, Айгуль Тестова, Астана, ул. Тестовая, 1, отправляйте почтой, я согласна на предоплату, всё верно, жду от вас ссылку на оплату прямо сейчас, спасибо большое вам');
     const id = (await chatOf(p)).id;
     const first = await h.manager('GET', '/api/chats/' + id);
     assert.equal(first.status, 200, JSON.stringify(first.data));
@@ -283,6 +283,24 @@ describe('the manager in the CRM', { skip }, () => {
     assert.equal((await h.manager('GET', '/api/chats/' + id)).data.pay, null);
     assert.equal((await h.manager('POST', `/api/chats/${id}/agent-paid`, {})).status, 409, 'never twice');
     assert.equal((await chatOf(p)).follow_at, '');
+  });
+
+  test('paid before the address: the thank-you asks for it, the answer goes into the order, a reminder if the client is silent', async () => {
+    const p = phone(14), order = { product: 'Массажёр', qty: 1, name: '', city: 'Астана', address: '' };
+    await h.T({ replies: [say('Отлично!', 'pay', order)] });
+    await write(p, 'Беру один массажёр, я из Астаны, отправляйте почтой, на предоплату согласна, жду от вас ссылку на оплату прямо сейчас, пожалуйста, только скорее, хочу успеть к празднику');
+    const id = (await chatOf(p)).id;
+    const d = (await h.manager('GET', '/api/chats/' + id)).data.draft;
+    assert.match(d.text, /К оплате:[\s\S]*После оплаты пришлите сюда чек и напишите:/);
+    await h.manager('POST', `/api/agent/drafts/${d.id}/send`, {}); await drain();
+    const r = await h.manager('POST', `/api/chats/${id}/agent-paid`, {});
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.match((await drain())[0].text, /Заказ принят ✅[\s\S]*Чтобы отправить заказ, напишите/);
+    assert.notEqual((await chatOf(p)).follow_at, '', 'a reminder is planned');
+    await h.T({ replies: [say('Спасибо, записала 🌿', 'none', { address: 'Абая 5-12', name: 'Сериков Ерлан' })] });
+    await write(p, 'Сериков Ерлан, Абая 5-12');
+    const o = await h.one('SELECT name, address, status FROM orders WHERE id = ?', r.data.orderId);
+    assert.deepEqual([o.name, o.address, o.status], ['Сериков Ерлан', 'Абая 5-12', 'paid']);
   });
 
   test('no money on the Cloudflare balance: an understandable reason and one notice', async () => {
