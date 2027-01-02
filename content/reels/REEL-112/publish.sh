@@ -1,5 +1,5 @@
 #!/bin/bash
-# REEL-112 publish (owner approved 2027-01-02, release 2027-01-02 10:00 Almaty): Reels -> Stories -> TikTok draft -> notice and caption to the bot
+# REEL-112 publish (owner approved 2027-01-02, release right away): Reels -> Stories -> TikTok draft -> notice and caption to the bot
 set -e
 cd /home/user/ai-commerce-os
 D=content/reels/REEL-112
@@ -10,5 +10,5 @@ URL="https://raw.githubusercontent.com/sildar010386-cloud/ai-commerce-os/$SHA/$D
 [ -f $D/ig_story.json ] || python3 tools/instagram/publish_reel.py "$URL" $D/caption.txt $D/ig_story.json --story
 TT="Черновик уже в TikTok, во «Входящих»."
 python3 tools/tiktok/tt.py draft $D/REEL-112.mp4 || { echo "tiktok draft failed"; TT="Черновик в TikTok не загрузился: возьмите ролик «REEL-112» из этого бота."; }
-python3 tools/telegram/tg.py send "10:00. Первый ролик на 2 января вышел в Reels и Stories. $TT Опубликуйте его в TikTok, описание в следующем сообщении."
+python3 tools/telegram/tg.py send "Ролик «Почему с больным ребёнком сидит мама» вышел в Reels и Stories. $TT Опубликуйте его в TikTok, описание в следующем сообщении."
 python3 tools/telegram/tg.py send "$(cat $D/caption.txt)" && echo "caption sent"
