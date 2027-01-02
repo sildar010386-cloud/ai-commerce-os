@@ -11,6 +11,7 @@ import { fetchNbkUsd, fetchErApiUsd } from './fx.js';
 import * as clients from './clients.js';
 import * as agent from './agent.js';
 import * as homes from './homes.js';
+import * as follow from './agent_follow.js';
 
 const GITHUB_REPO = 'sildar010386-cloud/ai-commerce-os';
 const PUBLISH_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/publish.yml`;
@@ -2035,6 +2036,7 @@ function messageOut(r) {
     id: r.id, direction: r.direction, type: r.type, body: r.body, caption: r.caption, hasMedia: !!(r.media_id || r.media_url || r.media_ref), mime: r.media_mime,
     status: r.status, fromApp: !!r.from_app, ts: r.ts
   };
+  if (r.transcript) out.transcript = r.transcript;
   if (r.direction === 'out' && r.status === 'failed') out.error = outboxErrorText(r.out_error);
   return out;
 }
@@ -2470,7 +2472,7 @@ async function openChat(env, idStr) {
   }
   const chat = chatOut(c);
   chat.historyPending = historyPending(c);
-  return json({ chat, messages: (results || []).reverse().map(messageOut), phones: await linkedPhones(env), draft: await agent.openDraft(env, c.id) });
+  return json({ chat, messages: (results || []).reverse().map(messageOut), phones: await linkedPhones(env), draft: await agent.openDraft(env, c.id), pay: follow.payOut(await follow.payState(env, c)) });
 }
 
 /* ----- older messages on demand (the way WhatsApp Web loads them: the phone is asked for a page before the oldest known message) ----- */
@@ -3299,8 +3301,18 @@ async function sendAsAgent(env, contactId, text) {
   if (r.message) await env.DB.prepare('UPDATE messages SET by_bot = 1 WHERE id = ?').bind(r.message.id).run();
   return true;
 }
+// A ready photo or recording after the text of the agent; only through the QR connector (false = this number has none).
+async function queueFile(env, user, contactId, file, byBot) {
+  const c = await loadChat(env, String(contactId));
+  const num = await chatNumber(env, c);
+  const conn = await boundConnector(env, num);
+  if (!conn) return false;
+  const r = await (await queueOutgoing(env, user, c, num, conn, Object.assign({ text: '' }, file))).json();
+  if (byBot && r.message) await env.DB.prepare('UPDATE messages SET by_bot = 1 WHERE id = ?').bind(r.message.id).run();
+  return true;
+}
 const HELPERS = {
-  fail, json, str, numIn, readJson, requireAdmin, auditStmt, boundConnector, sendAsAgent, CONNECTOR_STALE_MS,
+  fail, json, str, numIn, readJson, requireAdmin, auditStmt, boundConnector, sendAsAgent, queueFile, decodeFile, voiceWave, storeMedia, createOrder, patchOrder, CONNECTOR_STALE_MS,
   sendText: (env, user, contactId, text) => sendChatMessage(env, user, String(contactId), { text })
 };
 
@@ -3314,7 +3326,7 @@ const PUBLISH_CRON = '*/5 1-18 * * *'; // 06:00–23:55 Almaty: queue publishing
 
 // Files kept in D1 (connector media, voice notes): drop the old ones so the free database does not fill up.
 async function cleanupMedia(env) {
-  try { await env.DB.prepare('DELETE FROM media WHERE created_at < ?').bind(new Date(Date.now() - MEDIA_KEEP_DAYS * 86400000).toISOString()).run(); }
+  try { await env.DB.prepare('DELETE FROM media WHERE created_at < ? AND id NOT IN (SELECT media_ref FROM agent_files)').bind(new Date(Date.now() - MEDIA_KEEP_DAYS * 86400000).toISOString()).run(); }
   catch (e) { console.error('media cleanup failed'); }
 }
 
@@ -3415,6 +3427,7 @@ export default {
     ctx.waitUntil(ensureAccrued(env));
     // agent jobs nobody picked up (the connector was not polling)
     ctx.waitUntil((async () => { for (let i = 0; i < 3 && await agent.runDue(env); i++); })().catch(() => console.error('agent cron failed')));
+    if (event.cron === PUBLISH_CRON) ctx.waitUntil(follow.run(env).catch(() => console.error('reminders failed')));
     if (event.cron === MORNING_CRON) ctx.waitUntil(cleanupMedia(env));
     const job = event.cron === MORNING_CRON ? startReport(env, 'morning.yml')
       : event.cron === EVENING_CRON ? startReport(env, 'evening.yml') : autoPublish(env);

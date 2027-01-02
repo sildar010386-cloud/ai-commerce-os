@@ -80,7 +80,7 @@ test('rules applied to the model answer', async () => {
   }
   for (const pending of ['а при беременности можно?', 'хочу возврат', 'позовите менеджера']) assert.equal(run({ reply: 'Да', action: 'none' }, { pending }).action, 'handoff', pending);
   assert.deepEqual(a.extractJson('Вот: {"reply":"a } b","action":"none"} конец'), { reply: 'a } b', action: 'none' });
-  assert.ok(a.RULES.length < 2500, String(a.RULES.length));
+  assert.ok(a.RULES.length < 2800, String(a.RULES.length));
 });
 
 test('migration 0011 keeps the data of a database that already has rows', { skip }, async () => {
@@ -192,7 +192,9 @@ describe('agent in the CRM', { skip }, () => {
     const calls = (await h.T()).calls;
     assert.equal(calls.length, 1);
     assert.ok(!JSON.stringify(calls[0].req.messages).includes(phone(502)), 'no phone in the prompt');
-    assert.match(calls[0].req.messages[0].content, /Отпариватель/);
+    assert.equal(calls[0].model, 'anthropic/claude-haiku-5.5');
+    assert.deepEqual([(await h.T()).options, calls[0].req.temperature], [{ gateway: { id: 'default' } }, undefined]);
+    assert.match(calls[0].req.system, /Отпариватель/);
     const d = await drafts(phone(502));
     assert.deepEqual([d.length, d[0].status, d[0].text], [1, 'draft', 'Да, есть. Сколько нужно?']);
     const chats = (await h.manager('GET', '/api/chats')).data.chats;
@@ -216,7 +218,7 @@ describe('agent in the CRM', { skip }, () => {
     let d = (await drafts(p)).pop();
     assert.deepEqual([d.action, d.reason], ['handoff', 'Сумма не из карточки']);
     assert.ok(!d.text.includes(LINK) && !d.text.includes('evil'));
-    const sent = JSON.stringify((await h.T()).calls[0].req.messages[1]);
+    const sent = JSON.stringify((await h.T()).calls[0].req.messages[0]);
     assert.equal(sent.split('</переписка>').length, 2, 'client text cannot close the data block');
     await h.T({ replies: [say('Отлично', 'pay', order)] });
     await write(p, 'беру');

@@ -1415,6 +1415,7 @@ function bubbleHTML(m) {
     case 'voice': case 'audio':
       body = media ? '<div class="mlbl">' + (m.type === 'voice' ? 'Голосовое сообщение' : 'Аудио') + '</div><audio controls preload="metadata" src="' + url + '"></audio>'
         : noMedia(m.type === 'voice' ? 'Голосовое' : 'Аудио', m);
+      if (m.transcript) body += '<div class="mtext">Текст: ' + esc(m.transcript) + '</div>';
       break;
     case 'video': case 'document':
       body = (media ? '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + (m.type === 'video' ? 'Видео' : 'Файл') + (m.type === 'document' && m.caption ? ': ' + esc(m.caption) : '') + ' — открыть</a>'
@@ -1625,8 +1626,8 @@ async function chatsRefreshThread() {
   try {
     var d = await api('GET', '/api/chats/' + id);
     if (C.openId !== id) return;
-    var sig = JSON.stringify([d.messages.map(function (m) { return m.id + m.status; }), d.chat.traffic, d.chat.targetCode, d.chat.orderId, d.chat.numberStatus, d.chat.historyPending, d.chat.historyDone,
-      d.chat.numberId, (d.phones || []).map(function (p) { return [p.numberId, p.problem, p.status]; }), d.draft && d.draft.id]);
+    var sig = JSON.stringify([d.messages.map(function (m) { return m.id + m.status + (m.transcript || ''); }), d.chat.traffic, d.chat.targetCode, d.chat.orderId, d.chat.numberStatus, d.chat.historyPending, d.chat.historyDone,
+      d.chat.numberId, (d.phones || []).map(function (p) { return [p.numberId, p.problem, p.status]; }), d.draft && d.draft.id, d.pay]);
     C.thread = d; C.phones = d.phones || [];
     if (sig !== C.sig) { C.sig = sig; if (S.tab === 'chats') chatsPaintMessages(); }
   } catch (e) { /* keep the old thread; the next poll retries */ }
@@ -1678,60 +1679,71 @@ var MAX_REC_SECS = 120, MAX_FILE_BYTES = 1.5 * 1024 * 1024;
 function repaintFoot() { var f = $('#chat-foot'); if (f) f.innerHTML = chatComposerHTML(); }
 function recRelease(R) {
   if (!R) return;
-  clearInterval(R.timer);
-  if (R.stream) R.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (x) { /* ignore */ } });
+  if (R.handle) R.handle.cancel();
   if (R.url) { try { URL.revokeObjectURL(R.url); } catch (x) { /* ignore */ } }
 }
 function recCancel(silent) {
   var C = S.chat, R = C && C.rec;
   if (!R) return;
   R.cancelled = true;
-  if (R.mode === 'recording' && R.recorder && R.recorder.state !== 'inactive') { try { R.recorder.stop(); } catch (x) { /* ignore */ } }
   recRelease(R);
   C.rec = null;
   if (!silent) repaintFoot();
 }
-async function recStart() {
-  var C = S.chat;
-  if (C.rec) return;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast('Этот браузер не умеет записывать звук', 'err'); return; }
+// The microphone, shared by the chat and «Готовые голосовые». onTick(seconds) while recording; onDone(blob, or null when empty)
+// after stop() or the 2 minute limit. Resolves to {stop, cancel}, or null when recording cannot start (the reason is shown).
+async function startRecorder(onTick, onDone) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast('Этот браузер не умеет записывать звук', 'err'); return null; }
   var stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch (e) { toast('Нет доступа к микрофону. Разрешите его в настройках браузера для этого сайта.', 'err'); return; }
+  catch (e) { toast('Нет доступа к микрофону. Разрешите его в настройках браузера для этого сайта.', 'err'); return null; }
   var mime = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].filter(function (t) { return MediaRecorder.isTypeSupported(t); })[0] || '';
   var rec;
   try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
-  catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); toast('Не удалось начать запись', 'err'); return; }
-  var R = { mode: 'recording', chunks: [], mime: rec.mimeType || mime || 'audio/webm', secs: 0, started: Date.now(), stream: stream, recorder: rec, timer: null, url: '', blob: null, cancelled: false, sending: false };
-  rec.ondataavailable = function (e) { if (e.data && e.data.size) R.chunks.push(e.data); };
+  catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); toast('Не удалось начать запись', 'err'); return null; }
+  var type = rec.mimeType || mime || 'audio/webm', chunks = [], cancelled = false, started = Date.now(), timer = null;
+  var release = function () { clearInterval(timer); stream.getTracks().forEach(function (t) { try { t.stop(); } catch (x) { /* ignore */ } }); };
+  var stop = function () { if (rec.state !== 'inactive') rec.stop(); };
+  rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
   rec.onstop = function () {
-    clearInterval(R.timer);
-    R.stream.getTracks().forEach(function (t) { t.stop(); });
-    if (R.cancelled || C.rec !== R) return;
-    var raw = new Blob(R.chunks, { type: R.mime });
-    if (!raw.size) { C.rec = null; repaintFoot(); toast('Запись получилась пустой', 'err'); return; }
+    release();
+    if (cancelled) return;
+    var raw = new Blob(chunks, { type: type });
+    if (!raw.size) { onDone(null); return; }
     // Chrome records WebM/Opus; WhatsApp wants Ogg/Opus. Repack in the browser (no re-encoding, nothing to install on the connector's computer).
-    var done = function (blob) {
-      if (R.cancelled || C.rec !== R) return;
-      R.blob = blob;
-      R.url = URL.createObjectURL(R.blob); R.mode = 'preview';
-      repaintFoot();
-      // Duration and waveform for the WhatsApp voice bubble (without them it shows a flat line); sending works without them too.
-      if (window.Wave) window.Wave.analyseBlob(blob).then(function (w) { if (w) R.wave = w; }, function () { /* optional */ });
-    };
+    var done = function (blob) { if (!cancelled) onDone(blob); };
     if (window.OggMux) window.OggMux.toOggBlob(raw).then(done, function () { done(raw); });
     else done(raw);
   };
-  R.timer = setInterval(function () {
-    R.secs = Math.min(MAX_REC_SECS, Math.floor((Date.now() - R.started) / 1000));
-    var el = $('#rec-time'); if (el) el.textContent = fmtSecs(R.secs);
-    if (R.secs >= MAX_REC_SECS && rec.state !== 'inactive') rec.stop();
+  timer = setInterval(function () {
+    var secs = Math.min(MAX_REC_SECS, Math.floor((Date.now() - started) / 1000));
+    onTick(secs);
+    if (secs >= MAX_REC_SECS) stop();
   }, 250);
-  C.rec = R;
   rec.start();
+  return { stop: stop, cancel: function () { cancelled = true; try { stop(); } catch (x) { /* ignore */ } release(); } };
+}
+async function recStart() {
+  var C = S.chat;
+  if (C.rec) return;
+  var R = { mode: 'recording', secs: 0, handle: null, url: '', blob: null, cancelled: false, sending: false };
+  R.handle = await startRecorder(function (secs) {
+    R.secs = secs;
+    var el = $('#rec-time'); if (el) el.textContent = fmtSecs(secs);
+  }, function (blob) {
+    if (R.cancelled || C.rec !== R) return;
+    if (!blob) { C.rec = null; repaintFoot(); toast('Запись получилась пустой', 'err'); return; }
+    R.blob = blob;
+    R.url = URL.createObjectURL(blob); R.mode = 'preview';
+    repaintFoot();
+    // Duration and waveform for the WhatsApp voice bubble (without them it shows a flat line); sending works without them too.
+    if (window.Wave) window.Wave.analyseBlob(blob).then(function (w) { if (w) R.wave = w; }, function () { /* optional */ });
+  });
+  if (!R.handle) return;
+  C.rec = R;
   repaintFoot();
 }
-function recStop() { var R = S.chat.rec; if (R && R.mode === 'recording' && R.recorder.state !== 'inactive') R.recorder.stop(); }
+function recStop() { var R = S.chat.rec; if (R && R.mode === 'recording') R.handle.stop(); }
 function blobToDataUrl(blob) {
   return new Promise(function (resolve, reject) {
     var fr = new FileReader();
@@ -1762,14 +1774,14 @@ async function recSend() {
     R.sending = false; repaintFoot(); showChatErr(e.message);
   }
 }
-// Photos above 1.5 MB are scaled down in a canvas (JPEG) until they fit.
-function shrinkImage(file) {
+// Photos above 1.5 MB are scaled down in a canvas (JPEG) until they fit; maxSide limits the longer side in pixels.
+function shrinkImage(file, maxSide) {
   return new Promise(function (resolve, reject) {
     var url = URL.createObjectURL(file), img = new Image();
     img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Не удалось открыть фото')); };
     img.onload = function () {
       URL.revokeObjectURL(url);
-      var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), q = 0.85;
+      var scale = Math.min(1, (maxSide || 1600) / Math.max(img.naturalWidth, img.naturalHeight)), q = 0.85;
       (function attempt() {
         var cv = document.createElement('canvas');
         cv.width = Math.max(1, Math.round(img.naturalWidth * scale)); cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -1869,7 +1881,10 @@ var Bx = window.ClientsUI({
   loadProducts: function () { if (!S.data.products.length) load('products'); },
   openChat: function (id) { S.tab = 'chats'; if (!S.chat) S.chat = freshChat(); S.chat.loaded = false; renderHeader(); doRender(true); chatOpen(id); },
   refreshChat: function () { S.chat.sig = ''; chatsRefreshThread(); chatsLoadList(); },
-  makeOrder: function (data) { agentOrder(data).catch(function (e) { toast('Не получилось: ' + e.message, 'err'); }); }
+  makeOrder: function (data) { agentOrder(data).catch(function (e) { toast('Не получилось: ' + e.message, 'err'); }); },
+  startRecorder: startRecorder, shrinkImage: shrinkImage, blobToDataUrl: blobToDataUrl, fmtSecs: fmtSecs,
+  maxFileBytes: MAX_FILE_BYTES,
+  reloadOrders: function () { if (S.data.orders.length) load('orders'); }
 });
 var Hx = window.HomesUI({ S: S, esc: esc, fmt: fmt, api: api, toast: toast, doRender: doRender });
 function chatsPoll() {

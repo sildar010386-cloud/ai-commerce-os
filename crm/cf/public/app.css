@@ -286,6 +286,7 @@ input[type=radio]{width:22px;height:22px;min-height:0;padding:0}
 .mimg{max-width:100%;max-height:320px;border-radius:8px;display:block}
 .mimg.stk{max-height:140px}
 .mlbl{font-size:12px;color:var(--muted)}
+.mtext{font-size:12px;color:var(--muted);margin-top:2px}
 .bub audio{max-width:100%}
 .chat-foot{border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;padding:8px}
 .chat-compose{display:flex;gap:8px;align-items:flex-end}
@@ -407,6 +408,17 @@ table.mini tr.tot td{background:var(--line2)}
 .bx-msg.us{margin-left:24px}
 .bx-draft{border:1px solid var(--accent);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto}
 .bx-draft.warn{border-color:var(--warn-line);background:var(--warn-bg)}
+.bx-att{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:13px;color:var(--muted)}
+.bx-draft{flex:0 0 auto}
+@media (max-width:900px){.chat-foot .bx-draft .bx-msg{max-height:14vh;overflow:auto;flex:0 0 auto}}
+.bx-block{display:flex;flex-direction:column;gap:8px}
+.bx-photos{display:flex;flex-wrap:wrap;gap:10px}
+.bx-photo{display:flex;flex-direction:column;gap:4px;width:110px}
+.bx-photo img{width:110px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.bx-topic{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line2);padding-top:10px}
+.bx-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}
+.bx-slot{display:flex;flex-direction:column;gap:6px;min-width:0}
+.bx-slot audio{width:100%;max-width:360px}
 .badge.bx-tag{background:var(--st);color:var(--st-on)}
 
 /* «Жильцы» */

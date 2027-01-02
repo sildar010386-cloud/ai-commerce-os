@@ -205,11 +205,13 @@ root.ClientsUI = function (x) {
   var S = x.S, esc = x.esc, fmt = x.fmt, api = x.api, toast = x.toast;
   var B; // state of the two screens
   function fresh() {
+    if (B) recDrop();   // signing out must not leave the microphone on
     B = {
       view: 'list', list: null, q: { q: '', bought: '', product: '', status: '', client: '', olderMonths: '', optout: '' }, page: 0, sel: {}, seq: 0,
       imp: { paste: '', table: null, map: null, rows: null, kind: '', name: '', mode: 'no', russia: false, num: '', done: 0, busy: false, res: null, error: '' }, crm: '',
       send: null, form: null, batch: null, size: 25, num: 0, sending: false,
-      agent: null, tg: { token: '', chat: '', list: null }, cards: {}, core: null, fee: null, test: { msgs: [], text: '', busy: false }, draftBusy: false, err: ''
+      agent: null, tg: { token: '', chat: '', list: null }, cards: {}, core: null, fee: null, test: { msgs: [], text: '', product: '', busy: false }, draftBusy: false, paidBusy: false, err: '',
+      rec: null, replace: '', up: ''
     };
   }
   fresh();
@@ -457,7 +459,7 @@ root.ClientsUI = function (x) {
   }
   function cardState(p) {
     if (!B.cards[p.id]) {
-      B.cards[p.id] = { agentOk: p.agentOk, kind: p.kind, composition: p.composition, card: p.card, open: false,
+      B.cards[p.id] = { agentOk: p.agentOk, kind: p.kind, composition: p.composition, card: p.card, first: p.first || '', open: false,
         prices: p.prices.map(function (v) { return v.qty + ' = ' + v.price + (v.label ? ' ' + v.label : ''); }).join('\n') };
     }
     return B.cards[p.id];
@@ -469,6 +471,124 @@ root.ClientsUI = function (x) {
       return { qty: Number(m[1]), price: Number(m[2].replace(/ /g, '')), label: m[3] || '' };
     });
   }
+  /* ---------- photos and ready voice notes of the agent ---------- */
+  var TOPICS = [['trust', 'Не мошенники: почему нам можно доверять'], ['post', 'Казпочта: предоплата, срок, трек-номер'], ['courier', 'Курьер по Алматы: оплата при получении']];
+  var LANGS = [['ru', 'Русский'], ['kk', 'Казахский']];
+  var MAX_PHOTOS = 4;
+  function fileUrl(id) { return '/api/agent/files/' + encodeURIComponent(id); }
+  function agentFiles(test) { return ((B.agent && B.agent.files) || []).filter(test); }
+  function photosOf(productId) { return agentFiles(function (f) { return f.kind === 'photo' && String(f.productId) === String(productId); }); }
+  function photosHTML(p) {
+    var list = photosOf(p.id), busy = B.up === 'photo';
+    var thumbs = list.map(function (f) {
+      return '<div class="bx-photo"><img src="' + esc(fileUrl(f.id)) + '" alt="Фото товара" loading="lazy">' +
+        '<button type="button" class="btn sm dng" data-act="bx-file-del" data-v="' + esc(f.id) + '" data-k="photo">Убрать</button></div>';
+    }).join('');
+    return '<div class="bx-block"><div class="fs14 muted">Фото товара (не больше ' + MAX_PHOTOS + ')</div>' + (thumbs ? '<div class="bx-photos">' + thumbs + '</div>' : '') +
+      (list.length < MAX_PHOTOS ? '<div><button type="button" class="btn" data-act="bx-photo-add" data-v="' + esc(p.id) + '"' + (B.up ? ' disabled' : '') + '>' + (busy ? 'Загружаем…' : 'Добавить фото') + '</button></div>' : '') + '</div>';
+  }
+  function slotHTML(topic, lang) {
+    var key = topic + '-' + lang[0];
+    var f = agentFiles(function (i) { return i.kind === 'voice' && i.topic === topic && i.lang === lang[0]; })[0];
+    var btn = function (act, label, cls, off) { return '<button type="button" class="btn sm' + (cls || '') + '" data-act="' + act + '" data-v="' + key + '"' + (off ? ' disabled' : '') + '>' + label + '</button>'; };
+    var player = f ? '<audio controls preload="none" src="' + esc(fileUrl(f.id)) + '"></audio>' : '';
+    var R = B.rec && B.rec.key === key ? B.rec : null, body;
+    if (R && R.mode === 'recording') {
+      body = '<div class="row-flex"><span class="rec-dot" aria-hidden="true"></span><span>Идёт запись <b id="bx-rec-time">' + x.fmtSecs(R.secs) + '</b> из 2:00</span>' +
+        btn('bx-rec-stop', 'Остановить', ' pri') + btn('bx-rec-cancel', 'Отмена') + '</div>';
+    } else if (R) {
+      body = '<audio controls preload="auto" src="' + esc(R.url) + '"></audio><div class="row-flex">' + btn('bx-rec-save', B.up === key ? 'Сохраняем…' : 'Сохранить', ' pri', B.up) +
+        btn('bx-rec-cancel', 'Отмена', '', B.up) + '</div>';
+    } else if (B.up === key) {
+      body = player + '<div class="muted fs14">Загружаем…</div>';
+    } else if (f && B.replace !== key) {
+      body = player + '<div class="row-flex">' + btn('bx-voice-replace', 'Заменить') + '<button type="button" class="btn sm dng" data-act="bx-file-del" data-v="' + esc(f.id) + '" data-k="voice">Убрать</button></div>';
+    } else {
+      body = player + '<div class="row-flex">' + btn('bx-rec-start', 'Записать', '', B.up || B.rec) + btn('bx-voice-file', 'Загрузить файл', '', B.up) +
+        (f ? btn('bx-voice-replace', 'Отмена') : '') + '</div>';
+    }
+    return '<div class="bx-slot"><div class="fs14 muted">' + lang[1] + (f ? '' : ' · ещё нет') + '</div>' + body + '</div>';
+  }
+  function voicesHTML() {
+    return '<div class="card col12"><div class="fw6">Готовые голосовые</div><small class="muted">Запишите своим голосом один раз. Агент сам приложит подходящее голосовое к ответу. Лучше записывать прямо здесь: загруженный файл (mp3, m4a, wav) может прийти клиенту обычным аудиофайлом, а не голосовым.</small>' +
+      TOPICS.map(function (t) {
+        return '<div class="bx-topic"><div class="fw6 fs14">' + t[1] + '</div><div class="bx-slots">' + LANGS.map(function (l) { return slotHTML(t[0], l); }).join('') + '</div></div>';
+      }).join('') + '</div>';
+  }
+  // A file dialog on an input outside the page: a repaint of the page cannot lose the chosen file.
+  function pickFile(accept, multiple, done) {
+    var old = document.getElementById('bx-pick'); if (old) old.remove();
+    var el = document.createElement('input');
+    el.type = 'file'; el.id = 'bx-pick'; el.accept = accept; el.multiple = multiple; el.className = 'hide';
+    el.addEventListener('change', function () { var list = Array.prototype.slice.call(el.files || []); el.remove(); if (list.length) done(list); });
+    document.body.appendChild(el);
+    el.click();
+  }
+  async function addPhotos(productId, list) {
+    if (B.up) return;
+    var room = MAX_PHOTOS - photosOf(productId).length;
+    if (list.length > room) toast('Не больше ' + MAX_PHOTOS + ' фото: лишние не добавлены', 'err');
+    B.up = 'photo'; paint();
+    try {
+      for (var i = 0; i < Math.min(room, list.length); i++) {
+        var blob = await x.shrinkImage(list[i], 1280);
+        await api('POST', '/api/agent/files', { kind: 'photo', productId: productId, topic: '', lang: '', data: await x.blobToDataUrl(blob), mime: blob.type, seconds: 0, waveform: '' });
+      }
+      toast('Фото добавлено', 'ok');
+    } catch (e) { fail(e); }
+    B.up = ''; await loadAgent();
+  }
+  // Same rules as a voice note in a chat: WebM is repacked to Ogg, duration and waveform are computed in the browser.
+  async function saveVoice(key, blob) {
+    if (B.up) return;
+    if (blob.size > x.maxFileBytes) return toast('Запись больше 1,5 МБ: сделайте покороче', 'err');
+    var at = key.split('-');
+    B.up = key; paint();
+    try {
+      var w = window.Wave ? await window.Wave.analyseBlob(blob) : null;
+      await api('POST', '/api/agent/files', { kind: 'voice', productId: '', topic: at[0], lang: at[1], data: await x.blobToDataUrl(blob), mime: blob.type,
+        seconds: w ? w.seconds : 0, waveform: w ? window.Wave.toBase64(w.waveform) : '' });
+      // the preview is dropped before the page is repainted, so no player is left on a revoked address
+      if (B.rec && B.rec.blob === blob) recDrop();
+      B.replace = ''; toast('Голосовое сохранено', 'ok'); B.up = '';
+      await loadAgent();
+    } catch (e) { B.up = ''; fail(e); paint(); }
+  }
+  var AUDIO_TYPES = { 'audio/ogg': 'audio/ogg', 'audio/opus': 'audio/ogg', 'audio/mpeg': 'audio/mpeg', 'audio/mp3': 'audio/mpeg', 'audio/mp4': 'audio/mp4', 'audio/m4a': 'audio/mp4',
+    'audio/x-m4a': 'audio/mp4', 'audio/aac': 'audio/aac', 'audio/wav': 'audio/wav', 'audio/x-wav': 'audio/wav', 'audio/wave': 'audio/wav', 'audio/webm': 'audio/webm' };
+  var AUDIO_EXT = { ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', webm: 'audio/webm' };
+  async function uploadVoice(key, file) {
+    var mime = AUDIO_TYPES[String(file.type || '').split(';')[0]] || AUDIO_EXT[String(file.name || '').split('.').pop().toLowerCase()];
+    if (!mime) return toast('Нужен звуковой файл: mp3, m4a, ogg или wav', 'err');
+    var blob = new Blob([file], { type: mime });
+    try { if (window.OggMux) blob = await window.OggMux.toOggBlob(blob); } catch (e) { /* send as it is */ }
+    await saveVoice(key, blob);
+  }
+  function recDrop() {
+    var R = B.rec;
+    if (!R) return;
+    B.rec = null;
+    if (R.handle) R.handle.cancel();
+    if (R.url) URL.revokeObjectURL(R.url);
+  }
+  async function recBegin(key) {
+    if (B.rec) return;
+    var R = B.rec = { key: key, mode: 'recording', secs: 0, handle: null, url: '', blob: null };
+    var handle = await x.startRecorder(function (secs) {
+      if (S.tab !== 'bot') { if (B.rec === R) recDrop(); return; }   // left the page: stop listening
+      R.secs = secs;
+      var el = document.getElementById('bx-rec-time'); if (el) el.textContent = x.fmtSecs(secs);
+    }, function (blob) {
+      if (B.rec !== R) return;
+      if (!blob) { B.rec = null; toast('Запись получилась пустой', 'err'); }
+      else { R.blob = blob; R.url = URL.createObjectURL(blob); R.mode = 'preview'; }
+      paint();
+    });
+    if (B.rec !== R) { if (handle) handle.cancel(); return; }
+    if (!handle) { B.rec = null; return; }
+    R.handle = handle; paint();
+  }
+
   function agentHTML() {
     var a = B.agent;
     if (B.err) return '<div class="notice">Не загрузилось: ' + esc(B.err) + '</div>';
@@ -483,7 +603,9 @@ root.ClientsUI = function (x) {
         '<button type="button" class="lnk" data-act="bx-card-open" data-v="' + p.id + '">' + (c.open ? 'Свернуть' : 'Настроить') + '</button></div>';
       if (!c.open) return '<div class="post-row"><div>' + head + '</div></div>';
       return '<div class="post-row"><div class="col12 bx-main">' + head + (p.problem ? '<div class="notice">' + esc(p.problem) + '</div>' : '') +
-        select('cards.' + p.id + '.kind', c.kind, KINDS, 'Тип товара') + area('cards.' + p.id + '.composition', c.composition, 'Состав (для косметики и БАДов обязательно)') +
+        select('cards.' + p.id + '.kind', c.kind, KINDS, 'Тип товара') +
+        '<div class="fld"><label>Первое сообщение клиенту из рекламы<textarea class="ta90" maxlength="1500" data-bx="cards.' + p.id + '.first">' + esc(c.first) + '</textarea></label>' +
+        '<small class="muted">Описание, цена и вопрос «Из какого вы города?». Уходит сразу, без ИИ.</small></div>' + photosHTML(p) + area('cards.' + p.id + '.composition', c.composition, 'Состав (для косметики и БАДов обязательно)') +
         area('cards.' + p.id + '.card', c.card, 'Карточка: что это, доставка, что можно обещать', 'Только проверенные факты') +
         area('cards.' + p.id + '.prices', c.prices, 'Цены, по строке: количество = сумма', '1 = 9900\n2 = 17800') +
         '<label class="row-flex"><input type="checkbox" data-bx="cards.' + p.id + '.agentOk"' + (c.agentOk ? ' checked' : '') + '> Агент может предлагать этот товар</label>' +
@@ -492,18 +614,22 @@ root.ClientsUI = function (x) {
     var T = B.test;
     var talk = T.msgs.map(function (m) {
       return '<div class="bx-msg' + (m.role === 'client' ? '' : ' us') + '">' + esc(m.text || '—') +
-        (m.action === 'handoff' ? '<div class="notice">Нужен человек: ' + esc(m.reason) + '</div>' : '') + '</div>';
+        (m.action === 'handoff' ? '<div class="notice">Нужен человек: ' + esc(m.reason) + '</div>' : '') + filesNote(m.files) + '</div>';
     }).join('');
-    return (a.quotaOut ? '<div class="notice">Бесплатный лимит ИИ на сегодня закончился.</div>' : '') +
+    return (a.quotaOut ? '<div class="notice">Лимит ИИ на сегодня закончился.</div>' : '') +
       (a.payLink ? '' : '<div class="notice">Нет ссылки на оплату: добавьте её в Настройках, иначе агент будет звать человека.</div>') +
       '<div class="card col12"><div class="fw6">Что делает агент</div><div class="row-flex">' + modes + '</div><div class="fw6">Кому отвечает</div><div class="row-flex">' + scopes + '</div>' +
+      '<div class="fw6">Напоминать тем, кто замолчал</div><div class="row-flex">' + chip(!!a.followups, 'bx-followups', '1', 'Включено') + chip(!a.followups, 'bx-followups', '0', 'Выключено') + '</div>' +
+      '<small class="muted">Через 30 минут, 4 часа, сутки и трое суток, только с 10:00 до 21:00. Если клиент назвал день, напомнит в этот день.</small>' +
       input('fee', B.fee, 'Доставка курьером по Алматы, ₸', ' inputmode="numeric"') + '<div><button type="button" class="btn" data-act="bx-fee">Сохранить доставку</button></div></div>' +
       notifyHTML(a.notify) +
       '<div class="fw6">Сегодня</div><div class="kpis">' + k.map(function (v, i) { return '<div class="card kpi kc' + (i % 4 + 1) + '"><div class="k">' + v[0] + '</div><div class="v">' + v[1] + '</div></div>'; }).join('') + '</div>' +
       '<div class="card col12"><div class="fw6">Товары для агента</div>' + goods + '</div>' +
+      voicesHTML() +
       '<div class="card col12"><div class="fw6">Как разговаривать и продавать</div>' + area('core', B.core || '', 'Текст для агента (пусто — короткий обычный)', a.defaultCore) +
       '<div><button type="button" class="btn pri" data-act="bx-core">Сохранить текст</button></div></div>' +
-      '<div class="card col12"><div class="fw6">Проверить агента</div><small class="muted">Пишите как клиент. Никому ничего не отправляется.</small>' + talk +
+      '<div class="card col12"><div class="fw6">Проверить агента</div><small class="muted">Пишите как клиент. Никому ничего не отправляется.</small>' +
+      select('test.product', T.product, [['', 'не выбран']].concat(a.products.filter(function (p) { return p.active; }).map(function (p) { return [p.name, p.name]; })), 'Товар из рекламы') + talk +
       input('test.text', T.text, 'Сообщение клиента') + '<div class="row-flex"><button type="button" class="btn pri" data-act="bx-test"' + (T.busy ? ' disabled' : '') + '>' + (T.busy ? 'Думает…' : 'Спросить') + '</button>' +
       '<button type="button" class="btn" data-act="bx-test-clear">Начать заново</button></div></div>';
   }
@@ -539,16 +665,27 @@ root.ClientsUI = function (x) {
   }
 
   /* ---------- the suggestion in a chat ---------- */
+  // «+ фото» / «+ голосовое: …» under a reply that carries files.
+  function filesNote(list) {
+    var items = (list || []).map(function (f) { return '<span>+ ' + (f.kind === 'voice' ? 'голосовое' + (f.label ? ': ' + esc(f.label) : '') : 'фото') + '</span>'; }).join('');
+    return items ? '<div class="bx-att">' + items + '</div>' : '';
+  }
+  function payHTML(pay) {
+    if (!pay) return '';
+    return '<div class="row-flex"><button type="button" class="btn pri" data-act="bx-paid"' + (B.paidBusy ? ' disabled' : '') + '>Оплата пришла: ' + esc(fmt(pay.sum)) + '</button>' +
+      (pay.product ? '<small class="muted">' + esc(pay.product) + (pay.qty ? ', ' + esc(pay.qty) + ' шт.' : '') + '</small>' : '') + '</div>';
+  }
   function draftHTML() {
     var th = S.chat && S.chat.thread;
     if (!th) return '';
     var d = th.draft;
     var ask = '<div class="row-flex"><button type="button" class="lnk" data-act="bx-suggest"' + (B.draftBusy ? ' disabled' : '') + '>' + (B.draftBusy ? 'Агент думает…' : 'Подсказать ответ') + '</button></div>';
-    if (!d) return ask;
+    if (!d) return payHTML(th.pay) + ask;
     var human = d.action === 'handoff';
     var order = d.order && (d.order.product || d.order.address) ? '<button type="button" class="btn sm" data-act="bx-order">Оформить заказ</button>' : '';
-    return '<div class="bx-draft' + (human ? ' warn' : '') + '"><div class="fw6">' + (human ? 'Нужен человек: ' + esc(d.reason || 'посмотрите чат') : 'Агент предлагает ответ') + '</div>' +
-      (d.text ? '<div class="bx-msg">' + esc(d.text) + '</div>' : '') + '<div class="row-flex">' +
+    var title = human ? 'Нужен человек: ' + esc(d.reason || 'посмотрите чат') : d.kind === 'follow' ? 'Агент предлагает напомнить клиенту' : 'Агент предлагает ответ';
+    return payHTML(th.pay) + '<div class="bx-draft' + (human ? ' warn' : '') + '"><div class="fw6">' + title + '</div>' +
+      (d.text ? '<div class="bx-msg">' + esc(d.text) + '</div>' : '') + filesNote(d.files) + '<div class="row-flex">' +
       (d.text ? '<button type="button" class="btn pri sm" data-act="bx-draft-send">Отправить</button><button type="button" class="btn sm" data-act="bx-draft-edit">Изменить</button>' : '') +
       order + '<button type="button" class="btn sm" data-act="bx-draft-drop">Не надо</button></div></div>' + ask;
   }
@@ -649,13 +786,25 @@ root.ClientsUI = function (x) {
     'bx-tg-find': async function () { try { B.tg.list = (await api('POST', '/api/agent/notify/find', {})).chats; paint(); } catch (e) { fail(e); } },
     'bx-tg-test': async function () { try { await api('POST', '/api/agent/notify/test', {}); toast('Проверка отправлена в Telegram', 'ok'); } catch (e) { fail(e); } },
     'bx-scope': function (t) { putAgent({ scope: t.dataset.v }); },
+    'bx-followups': function (t) { putAgent({ followups: t.dataset.v === '1' }); },
+    'bx-photo-add': function (t) { var id = t.dataset.v; pickFile('image/*', true, function (list) { addPhotos(id, list); }); },
+    'bx-voice-file': function (t) { var key = t.dataset.v; pickFile('.mp3,.m4a,.ogg,.opus,.wav,audio/*', false, function (list) { uploadVoice(key, list[0]); }); },
+    'bx-voice-replace': function (t) { B.replace = B.replace === t.dataset.v ? '' : t.dataset.v; paint(); },
+    'bx-file-del': async function (t) {
+      if (!window.confirm(t.dataset.k === 'voice' ? 'Убрать это голосовое?' : 'Убрать это фото?')) return;
+      try { await api('POST', '/api/agent/files/' + encodeURIComponent(t.dataset.v) + '/delete', {}); await loadAgent(); } catch (e) { fail(e); }
+    },
+    'bx-rec-start': function (t) { recBegin(t.dataset.v).catch(fail); },
+    'bx-rec-stop': function () { if (B.rec && B.rec.handle) B.rec.handle.stop(); },
+    'bx-rec-cancel': function () { recDrop(); paint(); },
+    'bx-rec-save': function () { if (B.rec && B.rec.blob) saveVoice(B.rec.key, B.rec.blob); },
     'bx-fee': function () { putAgent({ courierFee: Number(String(B.fee).replace(/\s/g, '')) }); },
     'bx-core': function () { putAgent({ core: B.core || '' }); },
     'bx-card-open': function (t) { var c = B.cards[t.dataset.v]; c.open = !c.open; paint(); },
     'bx-card-save': async function (t) {
       var id = t.dataset.v, c = B.cards[id];
       try {
-        await api('PATCH', '/api/agent/products/' + id, { agentOk: c.agentOk, kind: c.kind, composition: c.composition, card: c.card, prices: parsePrices(c.prices) });
+        await api('PATCH', '/api/agent/products/' + id, { agentOk: c.agentOk, kind: c.kind, composition: c.composition, card: c.card, first: c.first, prices: parsePrices(c.prices) });
         toast('Сохранено', 'ok'); delete B.cards[id]; await loadAgent();
       } catch (e) { fail(e); }
     },
@@ -664,12 +813,13 @@ root.ClientsUI = function (x) {
       if (!text || T.busy) return;
       T.msgs.push({ role: 'client', text: text }); T.text = ''; T.busy = true; paint();
       try {
-        var r = await api('POST', '/api/agent/test', { messages: T.msgs.filter(function (m) { return m.text; }) });
-        T.msgs.push({ role: 'us', text: r.reply, action: r.action, reason: r.reason });
+        var said = T.msgs.filter(function (m) { return m.text; }).map(function (m) { return { role: m.role, text: m.text }; });
+        var r = await api('POST', '/api/agent/test', { messages: said, product: T.product });
+        T.msgs.push({ role: 'us', text: r.reply, action: r.action, reason: r.reason, files: r.files });
       } catch (e) { fail(e); }
       T.busy = false; paint();
     },
-    'bx-test-clear': function () { B.test = { msgs: [], text: '', busy: false }; paint(); },
+    'bx-test-clear': function () { B.test = { msgs: [], text: '', product: B.test.product, busy: false }; paint(); },
     'bx-suggest': async function () {
       if (B.draftBusy || S.chat.openId == null) return;
       B.draftBusy = true; paintDraft();
@@ -684,7 +834,20 @@ root.ClientsUI = function (x) {
       S.chat.draft = d.text; ta.value = d.text; ta.focus();
     },
     'bx-draft-drop': function () { draftCall('/api/agent/drafts/' + S.chat.thread.draft.id + '/dismiss', {}); },
-    'bx-order': function () { x.makeOrder(S.chat.thread.draft.order); }
+    'bx-order': function () { x.makeOrder(S.chat.thread.draft.order); },
+    'bx-paid': async function () {
+      var id = S.chat.openId, th = S.chat.thread;
+      if (B.paidBusy || id == null || !th || !th.pay) return;
+      if (!window.confirm('Отметить оплату ' + fmt(th.pay.sum) + ' и отправить клиенту сообщение «Оплату получили, спасибо»?')) return;
+      B.paidBusy = true; paintDraft();
+      try {
+        var r = await api('POST', '/api/chats/' + id + '/agent-paid', {});
+        if (r.warning) toast(r.warning, 'err'); else toast('Заказ №' + r.num + ' оплачен', 'ok');
+        if (S.chat.openId === id && S.chat.thread) S.chat.thread.pay = null;
+        x.refreshChat(); x.reloadOrders();
+      } catch (e) { fail(e); }
+      B.paidBusy = false; paintDraft();
+    }
   };
 
   /* ---------- inputs ---------- */

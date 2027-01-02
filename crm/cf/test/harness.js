@@ -22,12 +22,14 @@ globalThis.Date = class extends RealDate {
   constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + offset); }
   static now() { return RealDate.now() + offset; }
 };
-const T = { now: 0, replies: [], calls: [], error: '', written: 0 };
-const AI = { async run(model, req) {
-  T.calls.push({ model, req });
+const T = { now: 0, replies: [], calls: [], error: '', written: 0, voice: null, options: null };
+const AI = { async run(model, req, options) {
+  if (/whisper/.test(model)) { T.heard = (T.heard || 0) + 1; return T.voice || { text: '' }; }
+  T.calls.push({ model, req }); T.options = options;
   if (T.error) throw new Error(T.error);
   const r = T.replies.length > 1 ? T.replies.shift() : T.replies[0];
-  return { response: r === undefined ? '{"reply":"Здравствуйте! Что вас интересует?","action":"none"}' : r };
+  const text = r === undefined ? '{"reply":"Здравствуйте! Что вас интересует?","action":"none"}' : r;
+  return model.startsWith('anthropic/') ? { type: 'message', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }] } : { response: text };
 } };
 const note = (r) => { T.written += (r && r.meta && r.meta.rows_written) || 0; return r; };
 function statement(s) {
@@ -44,6 +46,11 @@ export default {
     }
     const e = Object.assign({}, env, { AI, DB: counted(env.DB) });
     const waits = [];
+    if (url.pathname === '/__cron') {
+      await worker.scheduled({ cron: '*/5 1-18 * * *', scheduledTime: Date.now() }, e, { waitUntil: (p) => waits.push(p) });
+      await Promise.all(waits);
+      return Response.json({ ok: true });
+    }
     const res = await worker.fetch(req, e, { waitUntil: (p) => waits.push(p) });
     await Promise.all(waits);
     return res;
@@ -54,7 +61,7 @@ export default {
 const almaty = (hour, minute = 0) => Math.floor((Date.now() + 5 * 3600000) / 86400000) * 86400000 - 5 * 3600000 + hour * 3600000 + minute * 60000;
 
 async function start(extra = {}) {
-  const names = ['worker.js', 'wa.js', 'source.js', 'extract.js', 'fx.js', 'connector_script.js', 'connector_windows.js', 'clients.js', 'agent.js', 'homes.js', 'notify.js'];
+  const names = ['worker.js', 'wa.js', 'source.js', 'extract.js', 'fx.js', 'connector_script.js', 'connector_windows.js', 'clients.js', 'agent.js', 'agent_media.js', 'agent_follow.js', 'homes.js', 'notify.js'];
   const mf = new Miniflare({
     ...extra,
     modules: [{ type: 'ESModule', path: 'entry.js', contents: WRAPPER }].concat(names.map((f) => ({ type: 'ESModule', path: f, contents: fs.readFileSync(path.join(SRC, f), 'utf8') }))),
@@ -100,11 +107,12 @@ async function start(extra = {}) {
     assert.equal(r.status, 200);
     return id;
   };
+  const cron = () => call('POST', '/__cron', {});
   const poll = async () => (await conn('GET', '/api/connector/outbox?ready=1')).data.items;
   const ack = (id, ok = true, error) => conn('POST', '/api/connector/ack', { id, ok, extMsgId: ok ? 'X' + id : '', error });
   const q = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
   const one = async (sql, ...b) => (await q(sql, ...b))[0];
-  return { mf, db, admin, manager, conn, hook, T, at, now: () => clock, online, event, poll, ack, q, one };
+  return { mf, db, admin, manager, conn, hook, T, at, now: () => clock, online, event, cron, poll, ack, q, one };
 }
 const phone = (n) => '7701' + String(1110000 + n).padStart(7, '0');
 
