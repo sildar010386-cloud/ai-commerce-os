@@ -12,6 +12,7 @@ import * as clients from './clients.js';
 import * as agent from './agent.js';
 import * as homes from './homes.js';
 import * as follow from './agent_follow.js';
+import * as report from './report.js';
 
 const GITHUB_REPO = 'sildar010386-cloud/ai-commerce-os';
 const PUBLISH_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/publish.yml`;
@@ -1253,6 +1254,7 @@ async function api(req, env, url, ctx) {
     if (p === '/api/hooks/reply') return replyHook(env, b);
     if (p === '/api/hooks/limits') return limitsHook(env, b);
     if (p === '/api/hooks/homes-due') return homes.dueHook(env, b);
+    if (p === '/api/hooks/goods-report') return report.hook(env, b);
     if (p === '/api/hooks/agent-config') return agent.configHook(env, b);
     if (p === '/api/hooks/agent-test') return agent.testHook(env, b);
     fail(404, 'Не найдено');
@@ -3418,6 +3420,7 @@ async function limitsHook(env, b) {
 clients.setup(HELPERS);
 agent.setup(HELPERS);
 homes.setup(HELPERS);
+report.setup(Object.assign({ ensureAccrued }, HELPERS));
 
 export default {
   async scheduled(event, rawEnv, ctx) {

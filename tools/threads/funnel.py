@@ -17,7 +17,7 @@ from replies import ME, reply  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.abspath(ROOT))
 from tools.crm.client import post as crm_post  # noqa: E402
-from tools.crm import homes, limits  # noqa: E402
+from tools.crm import goods, homes, limits  # noqa: E402
 CFG = json.load(open(os.path.join(ROOT, "content", "funnel", "settings.json")))
 
 
@@ -66,4 +66,5 @@ def main(dry):
 if __name__ == "__main__":
     limits.check("--dry-run" in sys.argv)  # first: it must run even when Threads does not answer
     homes.check("--dry-run" in sys.argv)
+    goods.check("--dry-run" in sys.argv)
     main("--dry-run" in sys.argv)
